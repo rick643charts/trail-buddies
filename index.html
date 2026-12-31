@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trail Buddies</title>
+<style>body { margin:0; height:100vh; overflow:hidden; background:#16324a; cursor:none; } canvas { display:block; width:100vw; height:100vh; object-fit:contain; }</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// Two friends run the same trail side by side. Nothing can be lost: a bump is a wobble and a puff of snow.
+const A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
+const W = 960, H = 1080, HORIZON = 430, SPEED = 8, NOTICE = 1.7, COUNTDOWN = 3, FONT = '"Trebuchet MS",sans-serif';
+const g = document.getElementById("c").getContext("2d");
+const BUDDIES = [
+  { name: "Poppy", coat: "#c4552f", dark: "#5b2b22", light: "#fbe6cf", scarf: "#1f9a94", ears: "round", tail: "ringed" },
+  { name: "Nilla", coat: "#f2dcc2", dark: "#d99a8f", light: "#fffaf2", scarf: "#c43a86", ears: "long", tail: "puff" },
+  { name: "Otis", coat: "#8d5d3b", dark: "#5e3a22", light: "#dcb58a", scarf: "#e0a21b", ears: "round", tail: "puff", hat: "#e0a21b" },
+  { name: "Pebble", coat: "#34405f", dark: "#222b43", light: "#ffffff", scarf: "#d2453a", ears: "none", tail: "none", hat: "#d2453a", beak: "#f2952b" },
+];
+
+// The course is the same for both players. kind: log = jump, branch = duck, bell = press X, drift = steer around.
+const COURSE = [], STARS = [];
+["log", "branch", "bell", "log", "drift", "branch", "bell", "log", "log", "drift", "branch", "bell", "drift", "log", "branch", "bell", "log", "branch", "drift", "log", "bell"].forEach((kind, i) => {
+  const z = 40 + i * 28, lane = [-1, 0, 1][i * 2 % 3];
+  COURSE.push({ kind, z, lane });
+  for (let k = 0; k < 4; k++) STARS.push({ z: z + 9 + k * 3, lane: [0, 1, -1, 0, -1, 1][i % 6] });
+});
+const FINISH = COURSE.at(-1).z + 34;
+const noise = n => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
+
+// ---------- sound: short chimes, only after a button press as browsers require ----------
+let audio;
+function chime(notes, length = .18, gap = .07) {
+  try {
+    audio ||= new AudioContext();
+    if (audio.state !== "running") audio.resume();
+    notes.forEach((f, i) => {
+      const o = audio.createOscillator(), v = audio.createGain(), at = audio.currentTime + i * gap;
+      o.type = "triangle"; o.frequency.value = f; v.gain.setValueAtTime(.0001, at);
+      v.gain.linearRampToValueAtTime(.07, at + .01); v.gain.exponentialRampToValueAtTime(.0001, at + length);
+      o.connect(v).connect(audio.destination); o.start(at); o.stop(at + length);
+    });
+  } catch {}
+}
+
+// ---------- the shared run ----------
+let phase = "lobby", clock = 0, z = 0;  // lobby, run, party
+const players = ["left", "right"].map((side, i) => ({ side, i, mode: "wait", pad: null, before: [], buddy: i, helper: false, bits: [] }));
+const joined = () => players.filter(p => p.mode !== "wait");
+
+function fresh(p) { Object.assign(p, { mode: "run", x: 0, air: 0, airFor: 0, duck: 0, wobble: 0, stars: 0, got: new Set(), done: new Map(), bits: [] }); }
+function begin() { phase = "run"; clock = -COUNTDOWN; z = 0; players.filter(p => p.mode === "ready").forEach(fresh); chime([523, 659, 784]); }
+function ahead(p) { return COURSE.find(o => o.z > z && !p.done.has(o)); }
+const secondsTo = o => (o.z - z) / SPEED;
+
+function burst(p, x, y, colors, count, force = 420) {
+  for (let i = 0; i < count; i++) { const a = Math.random() * 6.28, f = force * (.3 + Math.random() * .7);
+    p.bits.push({ x, y, vx: Math.cos(a) * f, vy: Math.sin(a) * f - force * .4, life: 1, size: 6 + Math.random() * 10, color: colors[i % colors.length] }); }
+}
+const PARTY = ["#ffd447", "#ff6f91", "#58c7e8", "#8ddc6b", "#b98cf0"];
+
+// A press anywhere in the notice time stretches the move so that it carries over (or under) the obstacle.
+function jump(p) {
+  if (p.air > 0) return;
+  const o = ahead(p), t = o?.kind === "log" ? secondsTo(o) : 9;
+  p.airFor = p.air = t < NOTICE ? Math.max(.75, t + .3) : .75; p.duck = 0; chime([392, 587], .16, .05);
+}
+function duck(p) {
+  const o = ahead(p), t = o?.kind === "branch" ? secondsTo(o) : 9;
+  if (p.duck <= 0) chime([330, 247], .14, .05);
+  p.duck = Math.max(p.duck, t < NOTICE ? t + .3 : .35);
+}
+function ring(p) {
+  const o = ahead(p);
+  if (o?.kind !== "bell" || secondsTo(o) > NOTICE) return;
+  p.done.set(o, "great"); chime([784, 988, 1175, 1568], .5, .09);
+  burst(p, 270, 330, PARTY, 34, 620); burst(p, 690, 300, PARTY, 34, 620);
+}
+function meet(p, o) {
+  const ok = o.kind === "log" ? p.air > 0 : o.kind === "branch" ? p.duck > 0 : o.kind === "drift" ? Math.abs(p.x - o.lane) > .62 : false;
+  p.done.set(o, ok ? "great" : "oops");
+  if (o.kind === "bell") return chime([784, 988], .4);  // the bell rings by itself, just more quietly
+  if (ok) { if (o.kind !== "drift") { chime([659, 880], .2); burst(p, W / 2, 700, ["#ffd447", "#fff"], 10); } return; }
+  p.wobble = 1; chime([294, 349, 294], .15, .08); burst(p, W / 2 + p.x * 130, 830, ["#fff", "#dff1fb"], 26, 360);
+}
+
+function control(p, pad, dt) {
+  const down = pad.buttons.map(b => b.pressed), old = p.before.length ? p.before : down, hit = b => down[b] && !old[b];
+  p.before = down;
+  const [ax, ay] = pad.axes, dx = down[LEFT] ? -1 : down[RIGHT] ? 1 : Math.abs(ax) > .3 ? ax : 0, low = down[DOWN] || down[B] || ay > .55;
+  const flick = dx && !p.flicked ? Math.sign(dx) : 0; p.flicked = !!dx;
+  if (p.mode === "pick" || p.mode === "ready") {
+    if (p.mode === "pick" && flick) { p.buddy = (p.buddy + flick + BUDDIES.length) % BUDDIES.length; chime([523]); }
+    if (hit(Y)) { p.helper = !p.helper; chime([440, 554]); }
+    if (hit(B)) p.mode = "pick";
+    if (hit(A)) {
+      p.mode = "ready"; chime([523, 784]);
+      if (phase === "run") fresh(p), COURSE.forEach(o => o.z <= z && p.done.set(o, "great"));  // drop into the run already going
+      else if (joined().every(q => q.mode === "ready")) begin();
+    }
+  } else if (phase === "party") {
+    if (clock < 1.5) return;  // so mashing buttons at the finish does not skip the party
+    if (hit(A) || hit(Y)) { phase = "lobby"; players.forEach(q => { if (q.mode === "run") q.mode = "pick"; }); if (hit(A)) p.mode = "ready"; if (joined().every(q => q.mode === "ready")) begin(); }
+  } else if (p.mode === "run" && clock > 0) {
+    p.x = Math.max(-1.35, Math.min(1.35, p.x + dx * 3.2 * dt));
+    if (hit(A)) jump(p);
+    if (low) duck(p);
+    if (hit(X)) ring(p);
+  }
+}
+
+function step(dt) {
+  if (phase !== "lobby") clock += dt;
+  if (phase === "run" && clock > 0) {
+    z += SPEED * dt;
+    for (const p of players.filter(p => p.mode === "run")) {
+      const o = ahead(p);
+      if (p.helper && o && secondsTo(o) < .4) {
+        if (o.kind === "log") jump(p); else if (o.kind === "branch") duck(p); else if (o.kind === "bell") ring(p);
+        else if (Math.abs(p.x - o.lane) < .8) p.x += (o.lane > 0 ? -1 : 1) * 4 * dt;
+      }
+      for (const c of COURSE) if (c.z <= z && !p.done.has(c)) meet(p, c);
+      for (const s of STARS) if (s.z <= z && s.z > z - 1 && !p.got.has(s) && Math.abs(p.x - s.lane) < .6) { p.got.add(s); p.stars++; chime([1047, 1319], .12, .04); burst(p, W / 2 + s.lane * 210, 720, ["#ffd447"], 7, 260); }
+      p.air = Math.max(0, p.air - dt); p.duck = Math.max(0, p.duck - dt); p.wobble = Math.max(0, p.wobble - dt);
+    }
+    if (z >= FINISH) { phase = "party"; clock = 0; chime([523, 659, 784, 1047, 1319], .6, .12); }
+  }
+  for (const p of players) {
+    if (phase === "party" && p.mode === "run" && Math.random() < dt * 5) burst(p, 120 + Math.random() * 720, 120 + Math.random() * 300, PARTY, 16, 380);
+    p.bits.forEach(b => { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 700 * dt; b.life -= dt * .9; });
+    p.bits = p.bits.filter(b => b.life > 0).slice(-260);
+  }
+}
+
+// ---------- drawing ----------
+const fill = (c, color) => { c.fillStyle = color; c.fill(); };
+function shape(c, color, points) { c.beginPath(); points.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); fill(c, color); }
+function oval(c, color, x, y, rx, ry = rx, turn = 0) { c.beginPath(); c.ellipse(x, y, rx, ry, turn, 0, 7); fill(c, color); }
+function limb(c, color, width, ...pts) { c.beginPath(); c.moveTo(pts[0], pts[1]); c.lineTo(pts[2], pts[3]); c.lineCap = "round"; c.lineWidth = width; c.strokeStyle = color; c.stroke(); }
+function words(text, x, y, size, color = "#17324a", halo = "#fff") {
+  g.font = `bold ${size}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+  if (halo) { g.lineWidth = size * .22; g.strokeStyle = halo; g.strokeText(text, x, y); }
+  g.fillStyle = color; g.fillText(text, x, y);
+}
+function star(c, x, y, r, color = "#ffd447", edge = "#e09a12") {
+  c.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, k = i % 2 ? r * .5 : r; c.lineTo(x + Math.cos(a) * k, y + Math.sin(a) * k); }
+  c.closePath(); c.lineJoin = "round"; c.lineWidth = r * .22; c.strokeStyle = edge; c.stroke(); fill(c, color);
+}
+const BUTTON = { A: ["#1f8a43", "#fff"], B: ["#cf3b32", "#fff"], X: ["#2f6fd0", "#fff"], Y: ["#ffd93b", "#222"] };
+function button(name, x, y, r) { oval(g, "#fff", x, y, r * 1.14); oval(g, BUTTON[name][0], x, y, r); words(name, x, y + r * .06, r * 1.25, BUTTON[name][1], null); }
+
+// The far view never changes, so it is painted once.
+const sky = document.createElement("canvas"); sky.width = W + 240; sky.height = HORIZON + 40;
+{ const c = sky.getContext("2d"), v = c.createLinearGradient(0, 0, 0, HORIZON);
+  v.addColorStop(0, "#5fb4e6"); v.addColorStop(1, "#ffe3d2"); c.fillStyle = v; c.fillRect(0, 0, sky.width, sky.height);
+  oval(c, "#fff3c4", 930, 120, 74); oval(c, "#ffe58a", 930, 120, 54);
+  const peak = (x, top, wide, color, cap) => { const h = HORIZON - top + 40; shape(c, color, [[x - wide, HORIZON + 40], [x, top], [x + wide, HORIZON + 40]]);
+    const k = .34, y = top + h * k; shape(c, cap, [[x, top], [x + wide * k, y], [x + wide * k * .45, y - 16], [x + wide * .06, y + 20], [x - wide * k * .4, y - 12], [x - wide * k, y]]); };
+  peak(200, 190, 300, "#9db9dc", "#f7fbff"); peak(1000, 210, 320, "#9db9dc", "#f7fbff"); peak(600, 70, 380, "#7f9fca", "#ffffff"); peak(390, 260, 220, "#6d8dba", "#eef6ff"); peak(840, 270, 230, "#6d8dba", "#eef6ff");
+  for (let x = -10; x < sky.width; x += 26) { const h = 34 + noise(x) * 34; shape(c, "#3d6f78", [[x - 18, HORIZON + 10], [x, HORIZON + 6 - h], [x + 18, HORIZON + 10]]); }
+}
+const pine = document.createElement("canvas"); pine.width = 300; pine.height = 460;
+{ const c = pine.getContext("2d"); c.fillStyle = "#6d4630"; c.fillRect(132, 390, 36, 70);
+  [[60, 170, 78], [140, 280, 108], [230, 400, 140]].forEach(([top, base, w]) => { shape(c, "#2d6b5c", [[150, top - 50], [150 + w, base], [150 - w, base]]); shape(c, "#f4fbff", [[150, top - 50], [150 + w * .55, top + (base - top) * .42], [150 + w * .2, top + (base - top) * .3], [150 - w * .1, top + (base - top) * .5], [150 - w * .5, top + (base - top) * .38]]); });
+}
+
+const bend = far => Math.sin(z * .012) * .0042 * far * far;  // the trail winds gently
+function at(x, y, far) { const s = 920 / (far + 4); return [W / 2 + (x + bend(far)) * s, HORIZON + (2.05 - y) * s, s]; }
+
+function scene(p) {
+  g.drawImage(sky, -120 - Math.sin(z * .012) * 90, 0);
+  g.fillStyle = "#eef7fd"; g.fillRect(0, HORIZON, W, H - HORIZON);
+  for (let n = Math.floor((z + 72) / 4); n >= Math.floor((z - 3) / 4); n--) {  // trail, in stripes that show the speed
+    const near = Math.max(-2.9, n * 4 - z), far = n * 4 + 4 - z;
+    if (far <= near) continue;
+    const quad = (color, a, b) => { const [x1, y1] = at(a, 0, near), [x2] = at(b, 0, near), [x3, y3] = at(b, 0, far), [x4] = at(a, 0, far); shape(g, color, [[x1, y1 + 1], [x2, y1 + 1], [x3, y3], [x4, y3]]); };
+    quad(n % 2 ? "#e2f0fa" : "#eef7fd", -30, 30); quad(n % 2 ? "#b9d9ee" : "#c6e2f3", -2, 2); quad("#fff", -2.12, -1.96); quad("#fff", 1.96, 2.12);
+  }
+  const things = [];
+  for (let n = Math.floor((z - 2) / 3); n < (z + 68) / 3; n++) for (const side of [-1, 1]) things.push({ far: n * 3 - z, draw: far => {
+    const r = noise(n * 2 + (side > 0)), [x, y, s] = at(side * (3 + r * 4.5), 0, far), tall = s * (2.6 + r * 1.6); g.drawImage(pine, x - tall * .33, y - tall, tall * .65, tall); } });
+  for (const o of COURSE) if (o.z > z - 2.5 && o.z < z + 68) things.push({ far: o.z - z, draw: far => obstacle(p, o, far) });
+  for (const s of STARS) if (s.z > z - .5 && s.z < z + 50 && !p.got.has(s)) things.push({ far: s.z - z, draw: far => { const [x, y, k] = at(s.lane, .75 + Math.sin(clock * 4 + s.z) * .08, far); star(g, x, y, k * .24); } });
+  if (FINISH < z + 68) things.push({ far: FINISH - z, draw: arch });
+  things.sort((a, b) => b.far - a.far);
+  things.filter(t => t.far > 0).forEach(t => t.draw(t.far));
+  runner(p);
+  things.filter(t => t.far <= 0 && t.far > -2.6).forEach(t => t.draw(t.far));
+}
+function arch(far) {
+  const [x, y, s] = at(0, 0, far);
+  for (const side of [-1, 1]) for (let i = 0; i < 6; i++) { g.fillStyle = i % 2 ? "#fff" : "#e0524a"; g.fillRect(x + side * 2.3 * s - s * .16, y - (i + 1) * s * .55, s * .32, s * .56); }
+  g.fillStyle = "#e0524a"; g.fillRect(x - 2.6 * s, y - 4.1 * s, 5.2 * s, s * .85); words("HOORAY!", x, y - 3.66 * s, s * .6, "#fff", null);
+}
+function obstacle(p, o, far) {
+  const [x, y, s] = at(o.kind === "drift" ? o.lane : 0, 0, far), state = p.done.get(o);
+  if (o.kind === "log") {
+    limb(g, "#7b4d2e", s * .46, x - 1.8 * s, y - s * .22, x + 1.8 * s, y - s * .22); limb(g, "#fff", s * .16, x - 1.7 * s, y - s * .42, x + 1.6 * s, y - s * .42);
+    oval(g, "#d9a66d", x + 1.86 * s, y - s * .22, s * .16, s * .22); oval(g, "#a87645", x + 1.86 * s, y - s * .22, s * .08, s * .11);
+  } else if (o.kind === "branch") {
+    for (const side of [-1, 1]) limb(g, "#6d4630", s * .3, x + side * 2.3 * s, y, x + side * 2.3 * s, y - 2.6 * s);
+    limb(g, "#6d4630", s * .24, x - 2.3 * s, y - 1.75 * s, x + 2.3 * s, y - 1.75 * s);
+    for (let i = -4; i <= 4; i++) shape(g, i % 2 ? "#2d6b5c" : "#3b8270", [[x + (i * .5 - .32) * s, y - 1.75 * s], [x + (i * .5 + .32) * s, y - 1.75 * s], [x + i * .5 * s, y - 1.22 * s]]);
+    limb(g, "#fff", s * .16, x - 2.2 * s, y - 1.9 * s, x + 2.2 * s, y - 1.9 * s);
+  } else if (o.kind === "drift") {
+    if (state === "oops") { oval(g, "#fff", x, y, s * .75, s * .16); return; }
+    oval(g, "#c5dcec", x, y, s * .62, s * .14); oval(g, "#fff", x, y - s * .28, s * .5, s * .42); oval(g, "#fff", x, y - s * .8, s * .32);
+    oval(g, "#26384a", x - s * .11, y - s * .84, s * .045); oval(g, "#26384a", x + s * .11, y - s * .84, s * .045); shape(g, "#f08a24", [[x - s * .04, y - s * .76], [x + s * .05, y - s * .76], [x, y - s * .62]]);
+    limb(g, "#e0524a", s * .12, x - s * .24, y - s * .56, x + s * .24, y - s * .56);
+  } else {
+    for (const side of [-1, 1]) limb(g, "#8a5a36", s * .24, x + side * 2.2 * s, y, x + side * 2.2 * s, y - 3.4 * s);
+    limb(g, "#8a5a36", s * .28, x - 2.4 * s, y - 3.4 * s, x + 2.4 * s, y - 3.4 * s); limb(g, "#fff", s * .14, x - 2.3 * s, y - 3.58 * s, x + 2.3 * s, y - 3.58 * s);
+    g.save(); g.translate(x, y - 3.3 * s); g.rotate(state ? Math.sin(clock * 14) * .45 : 0);
+    oval(g, "#b9780f", 0, s * .92, s * .13); shape(g, "#f3b92c", [[-s * .14, 0], [s * .14, 0], [s * .3, s * .55], [s * .48, s * .85], [-s * .48, s * .85], [-s * .3, s * .55]]); g.restore();
+  }
+}
+
+// One drawing for every buddy, in units of 100 = the buddy's height. Feet at 0,0.
+function buddy(b, x, y, size, { front = false, stride = 0, squash = 1, tilt = 0, up = false } = {}) {
+  g.save(); g.translate(x, y); g.rotate(tilt); g.scale(size / 100 * (2 - squash) ** .5, size / 100 * squash);
+  const swing = Math.sin(stride), legs = [[-11, Math.max(0, swing) * 13], [11, Math.max(0, -swing) * 13]];
+  const tail = () => {
+    if (b.tail === "ringed") for (let i = 0; i < 6; i++) oval(g, i % 2 ? b.dark : b.coat, 14 + i * 5.5 + swing * i * .5, -24 - i * i * .9, 9.5 - i * .3);
+    if (b.tail === "puff") oval(g, b.light, 0, -22, 8);
+  };
+  if (front) tail();
+  legs.forEach(([lx, lift]) => { limb(g, b.beak || b.dark, 9, lx, -14, lx, -4 - lift); oval(g, b.beak || b.dark, lx, -4 - lift, 8, 5); });
+  const arm = side => up ? limb(g, b.coat, 9, side * 17, -42, side * 31, -66 + swing * 5 * side) : limb(g, b.coat, 9, side * 18, -40, side * 25, -27 + swing * 8 * side);
+  arm(-1); arm(1);
+  oval(g, b.coat, 0, -31, 22, 23); if (front) oval(g, b.light, 0, -28, 14, 17); else tail();
+  for (const side of [-1, 1]) {  // ears
+    if (b.ears === "round") { oval(g, b.coat, side * 19, -86, 9); oval(g, front ? b.light : b.dark, side * 19, -86, 5); }
+    if (b.ears === "long") { oval(g, b.coat, side * 10, -103 + Math.abs(swing) * 2, 6.5, 20, side * .16); if (front) oval(g, b.dark, side * 10, -103 + Math.abs(swing) * 2, 3.2, 14, side * .16); }
+  }
+  oval(g, b.coat, 0, -69, 26, 23);
+  if (front) {
+    if (b.beak) { oval(g, b.light, -10, -68, 12, 14); oval(g, b.light, 10, -68, 12, 14); oval(g, b.light, 0, -60, 17, 11); shape(g, b.beak, [[-6, -66], [6, -66], [0, -57]]); }
+    else { oval(g, b.light, 0, -61, 14, 10); oval(g, b.dark, 0, -66, 4, 3); }
+    for (const side of [-1, 1]) { oval(g, "#1d2430", side * 10, -73, 3.4, 4.4); oval(g, "#fff", side * 10 + 1.2, -74.6, 1.3); oval(g, "#f59aa8", side * 17, -64, 4, 2.6); }
+    g.beginPath(); g.arc(0, b.beak ? -57 : -62, 5.5, .35, 2.8); g.lineWidth = 1.8; g.strokeStyle = "#1d2430"; g.stroke();
+  }
+  limb(g, b.scarf, 9, -15, -49, 15, -49); limb(g, b.scarf, 7, 12, -48, 19 + swing * 3, -33);
+  if (b.hat) { g.beginPath(); g.ellipse(0, -80, 24, 20, 0, Math.PI, 0); fill(g, b.hat); limb(g, "#fff", 7, -21, -80, 21, -80); oval(g, "#fff", 0, -101, 6.5); }
+  g.restore();
+}
+function runner(p) {
+  const t = p.air > 0 ? 1 - p.air / p.airFor : 0, y = 4 * t * (1 - t) * 1.35, [x, ground, s] = at(p.x, 0, 0);
+  oval(g, "#8fb7d066", x, ground, s * (.5 - y * .12), s * .11);
+  buddy(BUDDIES[p.buddy], x, ground - y * s, s * 1.45, { stride: clock > 0 ? clock * 13 : 0, squash: p.duck > 0 ? .55 : 1, tilt: p.wobble ? Math.sin(p.wobble * 22) * .3 * p.wobble : 0, up: p.air > 0 });
+}
+
+function notice(p) {
+  const o = ahead(p), t = o && secondsTo(o);
+  if (!o || t > NOTICE || (o.kind === "log" && p.air > 0) || (o.kind === "branch" && p.duck > 0)) return;
+  const pulse = 1 + Math.sin(clock * 12) * .07, y = 300;
+  if (o.kind === "drift") { words(o.lane > 0 ? "◀ Go around!" : "Go around! ▶", W / 2, y, 70); return; }
+  const [name, text] = { log: ["A", "Jump!"], branch: ["B", "Duck!"], bell: ["X", "Ring the bell!"] }[o.kind];
+  button(name, W / 2, y - 20, 78 * pulse); words(text, W / 2, y + 108, 66);
+}
+
+function lobby(p) {
+  g.fillStyle = p.i ? "#cfe6f5" : "#d9ecd9"; g.fillRect(0, 0, W, H);
+  shape(g, "#fff", [[0, 830], [300, 770], [640, 800], [960, 750], [960, 1080], [0, 1080]]);
+  const pick = BUDDIES[p.buddy];
+  if (p.mode === "wait") {
+    words("Trail Buddies", W / 2, 220, 104, "#c4452f");
+    buddy(BUDDIES[p.i * 2], W / 2 - 130, 800, 330, { front: true, stride: now * 5, up: true }); buddy(BUDDIES[p.i * 2 + 1], W / 2 + 150, 800, 300, { front: true, stride: now * 5 + 1 });
+    words(`Press ${p.i ? "RB" : "LB"} to play on this side`, W / 2, 930, 52); return;
+  }
+  words(p.mode === "ready" ? "Ready!" : "Pick your buddy", W / 2, 120, 80, "#c4452f");
+  if (p.mode === "pick") { const o = Math.sin(now * 5) * 8; words("◀", 110 - o, 560, 110); words("▶", W - 110 + o, 560, 110); }
+  buddy(pick, W / 2, 800, 520, { front: true, stride: now * (p.mode === "ready" ? 9 : 3), up: p.mode === "ready" }); words(pick.name, W / 2, 870, 76);
+  if (p.mode === "ready") words("Waiting for your friend", W / 2, 970, 46);
+  else { button("A", 270, 972, 34); words("Let's go", 400, 974, 44); button("Y", 570, 972, 34); words(`Helper: ${p.helper ? "on" : "off"}`, 735, 974, 44); }
+}
+function party(p) {
+  g.drawImage(sky, -120, 0); g.fillStyle = "#eef7fd"; g.fillRect(0, HORIZON, W, H);
+  g.drawImage(pine, -40, 330, 330, 500); g.drawImage(pine, 680, 330, 330, 500);
+  buddy(BUDDIES[p.buddy], W / 2, 850 - Math.abs(Math.sin(clock * 5)) * 90, 480, { front: true, stride: clock * 10, tilt: Math.sin(clock * 5) * .14, up: true });
+  words("You did it!", W / 2, 150, 120, "#c4452f"); star(g, W / 2 - 70, 270, 42); words(p.stars, W / 2 + 40, 275, 80);
+  if (clock > 1.5) { button("A", 210, 985, 36); words("Again", 325, 987, 48); button("Y", 530, 985, 36); words("New buddy", 700, 987, 48); }
+}
+
+function draw() {
+  for (const p of players) {
+    g.save(); g.beginPath(); g.rect(p.i * W, 0, W, H); g.clip(); g.translate(p.i * W, 0);
+    if (p.mode !== "run") lobby(p);
+    else if (phase === "party") party(p);
+    else {
+      scene(p); star(g, 70, 66, 34); words(p.stars, 140, 70, 58);
+      if (clock < 0) words(Math.ceil(-clock), W / 2, 330, 260, "#c4452f"); else { if (clock < 1) words("Go!", W / 2, 330, 200, "#1f8a43"); notice(p); }
+    }
+    p.bits.forEach(b => { g.globalAlpha = Math.min(1, b.life * 2); oval(g, b.color, b.x, b.y, b.size); }); g.globalAlpha = 1;
+    for (let i = 0; i < 26; i++) oval(g, "#ffffffcc", (noise(i) * W + Math.sin(now + i) * 30 + W) % W, (noise(i + 50) * H + now * (60 + i * 4)) % H, 3 + i % 4);
+    g.restore();
+  }
+  g.fillStyle = "#17324a"; g.fillRect(W - 5, 0, 10, H);
+}
+
+let now = 0, last = 0;
+function tick(ms) {
+  const dt = Math.min(.05, (ms - last) / 1000 || 0); last = ms; now = ms / 1000;
+  const pads = [...navigator.getGamepads()].filter(p => p?.connected);
+  for (const p of players) { const pad = pads.find(q => q.index === p.pad); if (pad) control(p, pad, dt); else if (p.pad !== null) { p.pad = null; p.mode = "wait"; if (!joined().length) phase = "lobby"; } }
+  for (const pad of pads) {
+    if (players.some(p => p.pad === pad.index)) continue;
+    const want = pad.buttons[LB]?.pressed ? players[0] : pad.buttons[RB]?.pressed ? players[1] : null;
+    if (want && want.pad === null) { want.pad = pad.index; want.before = []; want.mode = "pick"; chime([523, 659]); }
+  }
+  step(dt); draw();
+}
+(function loop(ms) { if (ms) tick(ms); requestAnimationFrame(loop); })();
+addEventListener("keydown", e => { if (/^Arrow|^ $|^Enter$/.test(e.key)) e.preventDefault(); });
+</script>
+</body>
+</html>
