@@ -57,7 +57,7 @@ def test_doing_nothing_still_reaches_the_party(page):
     assert page.evaluate("[phase, players.every(p => p.mode === 'run')]") == ["party", True]
 
 
-@pytest.mark.parametrize("chosen", [0, 1])
+@pytest.mark.parametrize("chosen", range(5))
 def test_pressing_at_any_time_during_the_notice_works(page, chosen):
     """Early and late presses both clear every obstacle; speed never changes."""
     page.evaluate(f"map = {chosen}")
@@ -101,8 +101,10 @@ def test_either_player_chooses_the_map_for_both(page):
     assert page.evaluate("[phase, map, COURSE[1].kind, players.every(p => p.mode === 'run')]") == ["run", 1, "log", True]
 
 
-def test_street_draws_from_start_to_party(page):
-    page.evaluate("map = 1; start(); while (phase === 'run') { fast(() => wait(1)); wait(.02); } wait(2)")
+@pytest.mark.parametrize("chosen", range(5))
+def test_every_map_draws_from_start_to_party(page, chosen):
+    page.evaluate(f"map = {chosen}")
+    page.evaluate("start(); while (phase === 'run') { fast(() => wait(1)); wait(.02); } wait(2)")
     assert page.evaluate("phase") == "party"
 
 
@@ -116,3 +118,9 @@ def test_music_starts_on_join_and_menu_steps_it(page):
     assert page.evaluate("Music.choice") == "Off"
     page.reload()
     assert page.evaluate("Music.choice") == "Off"
+
+
+def test_every_map_has_the_same_obstacles_in_another_order(page):
+    orders = page.evaluate("MAPS.map(m => m.order)")
+    assert len(orders) == 5 and len({tuple(o) for o in orders}) == 5
+    assert all(sorted(o) == sorted(orders[0]) for o in orders)

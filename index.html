@@ -251,14 +251,14 @@ function scenery() {
   if (painted === now) return;
   painted = now;
   const screen = g; g = backG;
-  const m = MAPS[map], [flat1, flat2, path1, path2, edge] = m.ground;
+  const m = MAPS[map], [flat1, flat2, edge, ...path] = m.ground;
   m.view(z / FINISH);
   g.fillStyle = flat2; g.fillRect(0, HORIZON, W, H - HORIZON);
   for (let n = Math.floor((z + 72) / 4); n >= Math.floor((z - 3) / 4); n--) {  // trail, in stripes that show the speed
     const near = Math.max(-2.9, n * 4 - z), far = n * 4 + 4 - z;
     if (far <= near) continue;
     const quad = (color, a, b) => { const [x1, y1] = at(a, 0, near), [x2] = at(b, 0, near), [x3, y3] = at(b, 0, far), [x4] = at(a, 0, far); shape(g, color, [[x1, y1 + 1], [x2, y1 + 1], [x3, y3], [x4, y3]]); };
-    quad(n % 2 ? flat1 : flat2, -30, 30); quad(n % 2 ? path1 : path2, -2, 2); quad(edge, -2.12, -1.96); quad(edge, 1.96, 2.12);
+    quad(n % 2 ? flat1 : flat2, -30, 30); quad(path[(n % path.length + path.length) % path.length], -2, 2); quad(edge, -2.12, -1.96); quad(edge, 1.96, 2.12);
   }
   m.walls?.();
   g = screen;
@@ -403,16 +403,152 @@ function streetObstacle(o, state, x, y, s) {
   }
 }
 
-// ---------- maps ----------  ground: beside the trail (two stripes), the trail (two stripes), its edge. wind: how much the trail curves.
+// ---------- pictures painted once and then only resized ----------
+function picture(wide, tall, paint) { const e = document.createElement("canvas"); e.width = wide; e.height = tall; paint(e.getContext("2d")); return e; }
+function backdrop(colors, paint) {
+  return picture(W + 240, HORIZON + 40, c => { const v = c.createLinearGradient(0, 0, 0, HORIZON); colors.forEach((k, i) => v.addColorStop(i / (colors.length - 1), k)); c.fillStyle = v; c.fillRect(0, 0, W + 240, HORIZON + 40); paint(c); });
+}
+// Stands pictures along both sides. Each kind: [picture, height, extra height, how far above the ground].
+function planted(things, every, kinds, from = 3, spread = 4.5) {
+  for (let n = Math.floor((z - 2) / every); n < (z + 68) / every; n++) for (const side of [-1, 1]) things.push({ far: n * every - z, draw: far => {
+    const id = n * 2 + (side > 0), [art, tall, more, lift = 0] = kinds[Math.floor(noise(id + 400) * kinds.length)], [x, y, s] = at(side * (from + noise(id) * spread), lift * (.6 + noise(id + 70)), far), h = s * (tall + noise(id + 200) * more), w = h * art.width / art.height;
+    g.drawImage(art, x - w / 2, y - h, w, h); } });
+}
+function finale(far, ground, path, props) {
+  g.drawImage(far, -120, 0); g.fillStyle = ground; g.fillRect(0, HORIZON, W, H); shape(g, path, [[440, HORIZON], [520, HORIZON], [1000, H], [-40, H]]);
+  for (const [art, x, tall] of props) { const w = tall * art.width / art.height; g.drawImage(art, x - w / 2, 840 - tall, w, tall); }
+}
+const face = (c, x, y, k, smile = true) => { for (const e of [-1, 1]) { oval(c, "#1d2430", x + e * k * .36, y, k * .12, k * .16); oval(c, "#fff", x + e * k * .36 + k * .04, y - k * .06, k * .045); } if (smile) { c.beginPath(); c.arc(x, y + k * .12, k * .22, .35, 2.8); c.lineCap = "round"; c.lineWidth = k * .07; c.strokeStyle = "#1d2430"; c.stroke(); } };
+const posts = (color, x, y, s, tall) => { for (const side of [-1, 1]) limb(g, color, s * .24, x + side * 2.3 * s, y, x + side * 2.3 * s, y - tall * s); };
+
+// ---------- beach ----------
+const seaside = backdrop(["#2f9fe0", "#8fd8f2", "#fff1cf"], c => {
+  oval(c, "#fff6c8", 250, 130, 78); oval(c, "#ffdf62", 250, 130, 56);
+  for (const [x, y, k] of [[560, 120, 1], [930, 210, 1.2], [90, 260, .7]]) for (const [dx, dy, q] of [[-54, 12, 34], [-12, 0, 48], [40, 6, 40], [78, 16, 24]]) oval(c, "#ffffffee", x + dx * k, y + dy * k, q * k, q * k * .8);
+  c.fillStyle = "#2a9fc4"; c.fillRect(0, HORIZON - 52, W + 240, 100); c.fillStyle = "#63c6d8"; c.fillRect(0, HORIZON - 14, W + 240, 60);
+  oval(c, "#5fa35c", 900, HORIZON - 50, 130, 34); oval(c, "#3f8a55", 860, HORIZON - 56, 70, 40); c.fillStyle = "#2a9fc4"; c.fillRect(740, HORIZON - 48, 320, 34);
+  for (const [x, k, color] of [[400, 1, "#e0524a"], [700, .7, "#f5a623"]]) { shape(c, color, [[x, HORIZON - 40 - 96 * k], [x, HORIZON - 42], [x + 54 * k, HORIZON - 42]]); shape(c, "#fff", [[x - 6 * k, HORIZON - 40 - 84 * k], [x - 6 * k, HORIZON - 42], [x - 40 * k, HORIZON - 42]]); shape(c, "#7a4a30", [[x - 46 * k, HORIZON - 38], [x + 58 * k, HORIZON - 38], [x + 36 * k, HORIZON - 38 + 18 * k], [x - 30 * k, HORIZON - 38 + 18 * k]]); }
+});
+const palm = picture(420, 560, c => {
+  c.lineCap = "round"; c.lineWidth = 34; c.strokeStyle = "#a8754a"; c.beginPath(); c.moveTo(180, 550); c.quadraticCurveTo(190, 330, 236, 170); c.stroke();
+  for (let i = 0; i < 9; i++) limb(c, "#8a5c38", 5, 172 + i * i * .7, 520 - i * 40, 200 + i * i * .7, 512 - i * 40);
+  [[-190, 40], [-170, -70], [-70, -130], [70, -125], [165, -60], [180, 50], [-110, 130], [110, 130]].forEach(([dx, dy], i) => { c.beginPath(); c.moveTo(236, 170); c.quadraticCurveTo(236 + dx * .5, 100 + dy * .5, 236 + dx, 170 + dy); c.quadraticCurveTo(236 + dx * .45, 165 + dy * .5, 236, 188); fill(c, i % 2 ? "#3fa060" : "#2c8450"); });
+  oval(c, "#7a4a30", 220, 186, 17); oval(c, "#8c583a", 250, 192, 17);
+});
+const parasol = picture(420, 420, c => {
+  oval(c, "#d9b26a", 210, 408, 150, 12); limb(c, "#fff", 12, 210, 60, 210, 404);
+  ["#e8576b", "#fff", "#e8576b", "#fff", "#e8576b"].forEach((k, i) => shape(c, k, [[210, 40], [30 + i * 72, 190 - Math.sin(i / 5 * 3.14) * 26], [102 + i * 72, 190 - Math.sin((i + 1) / 5 * 3.14) * 26]])); oval(c, "#ffd447", 210, 38, 12);
+  shape(c, "#2f9fc0", [[60, 372], [170, 372], [190, 402], [40, 402]]); for (let x = 74; x < 170; x += 34) shape(c, "#fff", [[x, 372], [x + 14, 372], [x + 16, 402], [x - 2, 402]]);
+});
+const hut = color => picture(340, 460, c => {
+  for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? "#fff" : color; c.fillRect(40 + i * 32.5, 170, 33, 280); } shape(c, color, [[14, 180], [170, 40], [326, 180]]); shape(c, "#ffffff55", [[14, 180], [170, 40], [170, 70], [60, 180]]);
+  c.fillStyle = "#fff"; c.fillRect(108, 236, 124, 214); c.fillStyle = "#2f6f9f"; c.fillRect(120, 248, 100, 202); oval(c, "#ffd447", 202, 352, 8); star(c, 170, 142, 24);
+});
+const hutRed = hut("#f0735f"), hutTeal = hut("#35b0a8");
+const crab = picture(300, 220, c => {
+  for (const e of [-1, 1]) { for (let i = 0; i < 3; i++) limb(c, "#c93c32", 11, 150 + e * 60, 150 + i * 8, 150 + e * (112 - i * 14), 178 + i * 14); limb(c, "#e0524a", 15, 150 + e * 70, 130, 150 + e * 112, 80); oval(c, "#e0524a", 150 + e * 116, 56, 26, 30); limb(c, "#c93c32", 6, 150 + e * 116, 30, 150 + e * 112, 56); limb(c, "#e0524a", 10, 150 + e * 26, 100, 150 + e * 28, 62); oval(c, "#fff", 150 + e * 28, 56, 19); oval(c, "#1d2430", 150 + e * 28, 58, 10); }
+  oval(c, "#e0524a", 150, 142, 82, 56); oval(c, "#f58a78", 150, 122, 50, 18); c.beginPath(); c.arc(150, 142, 22, .3, 2.84); c.lineWidth = 6; c.lineCap = "round"; c.strokeStyle = "#1d2430"; c.stroke();
+});
+function sea() {  // water along the left, with foam that moves
+  for (let n = Math.floor((z + 72) / 4); n >= Math.floor((z - 3) / 4); n--) {
+    const a = Math.max(-2.9, n * 4 - z), b = n * 4 + 4 - z, edge = k => -8.2 + Math.sin(k * .8 + now * 1.3) * .5;
+    if (b > a) for (const [color, shift] of [["#e3c27f", 1], ["#fff", .35], [n % 2 ? "#3db4cf" : "#48bcd4", 0]]) shape(g, color, [at(-60, 0, a), at(edge(n) + shift, 0, a), at(edge(n + 1) + shift, 0, b), at(-60, 0, b)]);
+  }
+}
+function beachObstacle(o, state, x, y, s) {
+  if (o.kind === "log") {  // sandcastle wall
+    g.fillStyle = "#e0b566"; g.fillRect(x - 1.8 * s, y - s * .4, 3.6 * s, s * .4); g.fillStyle = "#c99a4c"; g.fillRect(x - 1.8 * s, y - s * .08, 3.6 * s, s * .08);
+    g.fillStyle = "#edc77c"; for (let i = 0; i < 9; i++) g.fillRect(x + (-1.8 + i * .42) * s, y - s * .54, s * .24, s * .2);
+    for (const side of [-1, 0, 1]) { const tx = x + side * 1.6 * s; g.fillStyle = "#edc77c"; g.fillRect(tx - s * .22, y - s * .66, s * .44, s * .66); shape(g, "#d8a956", [[tx - s * .27, y - s * .64], [tx, y - s * .95], [tx + s * .27, y - s * .64]]); oval(g, "#8a5c38", tx, y - s * .3, s * .08, s * .12); limb(g, "#8a5c38", s * .03, tx, y - s * .95, tx, y - s * 1.18); shape(g, "#e8576b", [[tx, y - s * 1.18], [tx + s * .2, y - s * 1.1], [tx, y - s * 1.02]]); }
+  } else if (o.kind === "branch") {  // surfboard across two posts
+    posts("#a8754a", x, y, s, 2.4); oval(g, "#1f8f8a", x, y - 1.6 * s, 2.7 * s, s * .36); oval(g, "#ffd447", x, y - 1.6 * s, 2.5 * s, s * .26); oval(g, "#ff7f66", x, y - 1.6 * s, 2.3 * s, s * .1);
+    for (let i = -1; i < 2; i++) for (let k = 0; k < 5; k++) oval(g, "#fff", x + i * 1.2 * s + Math.cos(k * 1.257) * s * .13, y - 1.6 * s + Math.sin(k * 1.257) * s * .13, s * .09);
+  } else {  // crab; after a bump it scuttles aside
+    const w = s * 1.45, away = state === "oops" ? (o.lane > 0 ? 1 : -1) * s * 1.6 : Math.sin(clock * 5) * s * .06; g.drawImage(crab, x + away - w / 2, y - w * .7, w, w * .733);
+  }
+}
+
+// ---------- enchanted forest ----------
+const glade = backdrop(["#12324f", "#1f6a70", "#9fdca0"], c => {
+  oval(c, "#fdf6cf22", 860, 130, 130); oval(c, "#fdf6cf", 860, 130, 66); oval(c, "#efe3ac", 842, 116, 13); oval(c, "#efe3ac", 880, 150, 18);
+  for (let i = 0; i < 34; i++) oval(c, "#fffbe0", noise(i + 5) * (W + 240), noise(i + 60) * 200, 1.4 + noise(i) * 2);
+  for (const [color, step, wide, top] of [["#4fa08a", 92, 26, 150], ["#2f7d72", 128, 40, 190]]) for (let x = -20; x < W + 260; x += step) { const q = x + noise(x + step) * 50, t = top + noise(x) * 70; shape(c, color, [[q - wide * .4, t], [q + wide * .4, t], [q + wide * .7, HORIZON + 40], [q - wide * .7, HORIZON + 40]]); for (const [dx, dy, k] of [[-46, 16, 56], [40, 10, 60], [0, -34, 64]]) oval(c, color, q + dx, t + dy, k, k * .8); }
+});
+const oak = picture(460, 640, c => {
+  shape(c, "#6b4a52", [[186, 640], [206, 300], [170, 210], [206, 220], [230, 270], [262, 200], [292, 214], [258, 310], [286, 640], [330, 640], [150, 640]]); shape(c, "#583b46", [[246, 640], [240, 330], [258, 310], [286, 640]]);
+  for (const [x, y, k, color] of [[110, 210, 100, "#1f6b5c"], [350, 210, 104, "#1f6b5c"], [230, 130, 126, "#26806a"], [150, 130, 74, "#339a78"], [310, 116, 78, "#339a78"], [220, 78, 62, "#48b388"]]) oval(c, color, x, y, k, k * .82);
+  for (let i = 0; i < 16; i++) oval(c, i % 2 ? "#ffd9f0" : "#fff3a8", 50 + noise(i + 2) * 360, 60 + noise(i + 20) * 210, 6);
+  oval(c, "#3a2631", 236, 470, 30, 38); oval(c, "#ffe08a", 224, 466, 9); oval(c, "#ffe08a", 248, 466, 9); oval(c, "#1d2430", 224, 466, 4); oval(c, "#1d2430", 248, 466, 4);
+});
+const toadstool = (cap, house) => picture(320, 340, c => {
+  shape(c, "#fbeedd", [[112, 170], [208, 170], [228, 336], [92, 336]]); shape(c, "#e6cfbd", [[178, 170], [208, 170], [228, 336], [184, 336]]);
+  c.beginPath(); c.ellipse(160, 180, 146, 146, 0, Math.PI, 0); c.quadraticCurveTo(160, 226, 14, 180); fill(c, cap); for (const [x, y, k] of [[90, 120, 22], [160, 76, 26], [232, 122, 24], [150, 150, 15], [262, 164, 11], [50, 164, 11]]) oval(c, "#fff6ea", x, y, k, k * .86);
+  if (house) { oval(c, "#7a4a34", 160, 268, 26); c.fillRect(134, 268, 52, 68); oval(c, "#ffd447", 176, 296, 4); for (const x of [116, 204]) oval(c, "#ffe08a", x, 226, 13);}
+});
+const houseRed = toadstool("#dd4f5b", true), houseBlue = toadstool("#5b7fe0", true), cap = toadstool("#b45fd0", false);
+const fern = picture(300, 220, c => { for (let i = 0; i < 9; i++) { const a = -2.8 + i * .31, x = 150 + Math.cos(a) * 140, y = 214 + Math.sin(a) * 190; c.beginPath(); c.moveTo(142, 216); c.quadraticCurveTo(150 + Math.cos(a) * 60, 200 + Math.sin(a) * 160, x, y); c.quadraticCurveTo(160 + Math.cos(a) * 80, 214 + Math.sin(a) * 110, 160, 216); fill(c, i % 2 ? "#3f9f6c" : "#58b97c"); } for (const [x, y] of [[80, 120], [150, 70], [226, 116]]) { oval(c, "#9ff5e655", x, y, 24); oval(c, "#c9fff2", x, y, 10); } });
+function forestObstacle(o, state, x, y, s) {
+  if (o.kind === "log") {  // mossy log
+    limb(g, "#6b4a3c", s * .46, x - 1.8 * s, y - s * .22, x + 1.8 * s, y - s * .22); limb(g, "#69b565", s * .18, x - 1.7 * s, y - s * .42, x + 1.6 * s, y - s * .42); oval(g, "#d9a66d", x + 1.86 * s, y - s * .22, s * .16, s * .22); oval(g, "#a87645", x + 1.86 * s, y - s * .22, s * .08, s * .11);
+    for (const [q, k] of [[-1.3, .2], [-1, .14], [.7, .17], [1.05, .22]]) { limb(g, "#fbeedd", s * k * .45, x + q * s, y - s * .42, x + q * s, y - s * (.46 + k)); g.beginPath(); g.ellipse(x + q * s, y - s * (.46 + k), s * k, s * k, 0, Math.PI, 0); fill(g, "#dd4f5b"); }
+  } else if (o.kind === "branch") {  // flowering vine
+    posts("#6b4a52", x, y, s, 2.7);
+    for (let i = 0; i <= 12; i++) { const q = -2.3 + i * .383, sag = 1.95 - Math.sin(i / 12 * 3.14) * .25, len = .3 + (i % 3) * .1; limb(g, "#3f9f6c", s * .05, x + q * s, y - sag * s, x + q * s, y - (sag - len) * s); oval(g, i % 2 ? "#3f9f6c" : "#58b97c", x + q * s, y - sag * s, s * .24, s * .16); oval(g, ["#ffb3d9", "#fff3a8", "#c9b3ff"][i % 3], x + q * s, y - (sag - len) * s, s * .13); oval(g, "#fff", x + q * s, y - (sag - len) * s, s * .05); }
+  } else {  // bouncy toadstool with a face; a bump squashes it
+    const w = s * 1.35, h = w * 1.06 * (state === "oops" ? .45 : 1 + Math.sin(clock * 6) * .03); oval(g, "#12324f55", x, y, s * .6, s * .12); g.drawImage(cap, x - w / 2, y - h, w, h); if (state !== "oops") face(g, x, y - h * .3, s * .42);
+  }
+}
+
+// ---------- space ----------
+const cosmos = backdrop(["#130b38", "#33206f", "#a254b0"], c => {
+  for (let i = 0; i < 110; i++) oval(c, ["#fff", "#ffe9a8", "#bfe6ff"][i % 3], noise(i + 7) * (W + 240), noise(i + 130) * (HORIZON - 30), 1 + noise(i) * 2.6);
+  oval(c, "#f0a35e", 330, 170, 88); c.save(); c.beginPath(); c.arc(330, 170, 88, 0, 7); c.clip(); c.fillStyle = "#e08a4c"; c.fillRect(200, 140, 300, 22); c.fillStyle = "#f9c27e"; c.fillRect(200, 186, 300, 18); oval(c, "#00000022", 390, 200, 100); c.restore();
+  c.beginPath(); c.ellipse(330, 172, 150, 30, -.3, -.35, 3.5); c.lineCap = "round"; c.lineWidth = 15; c.strokeStyle = "#ffe0ae"; c.stroke();
+  oval(c, "#3f93df", 900, 150, 60); c.save(); c.beginPath(); c.arc(900, 150, 60, 0, 7); c.clip(); for (const [x, y, k] of [[880, 126, 28], [926, 168, 26], [872, 182, 18]]) oval(c, "#63c07a", x, y, k, k * .7); oval(c, "#ffffffaa", 900, 98, 40, 12); c.restore(); oval(c, "#ff8fb3", 640, 90, 24); oval(c, "#e3719b", 648, 96, 9);
+  for (let x = -20; x < W + 260; x += 70) oval(c, "#5b4a96", x, HORIZON + 26, 60 + noise(x) * 30, 34 + noise(x + 3) * 34);
+});
+const crystals = picture(300, 340, c => { for (const [x, tall, w, k, dark] of [[80, 190, 36, "#7fe3e8", "#4fbccc"], [226, 220, 38, "#ff9fd0", "#e070b0"], [150, 320, 48, "#b7a2ff", "#8d74e6"]]) { shape(c, k, [[x, 338 - tall], [x + w, 338 - tall * .74], [x + w * .8, 338], [x - w * .8, 338], [x - w, 338 - tall * .74]]); shape(c, dark, [[x, 338 - tall], [x + w, 338 - tall * .74], [x + w * .8, 338], [x + w * .1, 338]]); } });
+const rocket = picture(300, 560, c => { shape(c, "#e0524a", [[96, 330], [20, 470], [30, 530], [110, 480]]); shape(c, "#e0524a", [[204, 330], [280, 470], [270, 530], [190, 480]]); c.beginPath(); c.moveTo(150, 20); c.bezierCurveTo(250, 150, 230, 380, 200, 500); c.lineTo(100, 500); c.bezierCurveTo(70, 380, 50, 150, 150, 20); fill(c, "#f4f1ff"); c.beginPath(); c.moveTo(150, 20); c.quadraticCurveTo(200, 90, 213, 160); c.lineTo(87, 160); c.quadraticCurveTo(100, 90, 150, 20); fill(c, "#e0524a"); oval(c, "#ffd447", 150, 250, 46); oval(c, "#58c7e8", 150, 250, 34); oval(c, "#ffffff99", 138, 238, 9, 13); c.fillStyle = "#ffd447"; c.fillRect(82, 420, 136, 20); shape(c, "#5b4a96", [[112, 500], [188, 500], [202, 540], [98, 540]]); });
+const dome = picture(420, 260, c => { c.beginPath(); c.ellipse(210, 240, 180, 190, 0, Math.PI, 0); fill(c, "#d9e6ff"); c.beginPath(); c.ellipse(260, 240, 130, 170, 0, -1.57, 0); c.lineTo(260, 240); fill(c, "#b7c6ee"); for (const x of [100, 210, 320]) { oval(c, "#5b4a96", x, 160, 27); oval(c, "#ffe08a", x, 160, 20); } c.fillStyle = "#5b4a96"; c.fillRect(20, 232, 380, 26); limb(c, "#fff", 7, 210, 52, 210, 16); oval(c, "#ff6f91", 210, 14, 11); });
+const orb = (a, b) => picture(260, 260, c => { oval(c, a, 130, 130, 84); oval(c, b, 160, 154, 40, 30); oval(c, b, 96, 96, 18); c.beginPath(); c.ellipse(130, 132, 122, 26, -.35, -.35, 3.5); c.lineCap = "round"; c.lineWidth = 11; c.strokeStyle = "#fff0c8"; c.stroke(); });
+const orbPink = orb("#ff8fb3", "#e3719b"), orbTeal = orb("#5fd6c4", "#3bb3a4");
+function spaceObstacle(o, state, x, y, s) {
+  if (o.kind === "log") {  // moon rocks
+    for (let i = -4; i <= 4; i++) { const k = .3 + noise(i + 20) * .1; oval(g, "#8d86b8", x + i * .43 * s, y - s * .22, s * k, s * (k - .05)); oval(g, "#b5aede", x + (i * .43 - .06) * s, y - s * .32, s * k * .62, s * k * .45); oval(g, "#77709f", x + (i * .43 + .08) * s, y - s * .18, s * .06, s * .045); }
+  } else if (o.kind === "branch") {  // friendly flying saucer
+    const by = y - s * (1.62 + Math.sin(clock * 3) * .04);
+    oval(g, "#1a103f66", x, y, 1.7 * s, s * .16); g.beginPath(); g.ellipse(x, by - s * .12, s * .72, s * .78, 0, Math.PI, 0); fill(g, "#cfeaffaa"); oval(g, "#8ddc6b", x, by - s * .36, s * .34, s * .32); face(g, x, by - s * .4, s * .36);
+    oval(g, "#7a6fc4", x, by, 2.3 * s, s * .34); oval(g, "#a79df0", x, by - s * .07, 2.1 * s, s * .24); for (let i = -4; i <= 4; i++) oval(g, (i + Math.floor(clock * 5)) & 1 ? "#ffd447" : "#ff6f91", x + i * .47 * s, by + s * (.12 - i * i * .009), s * .085);
+  } else {  // little alien; a bump makes it hop
+    const up = state === "oops" ? s * 1.5 : 0, q = y - up; oval(g, "#1a103f66", x, y, s * .5, s * .11);
+    for (const e of [-1, 1]) { limb(g, "#5fb84a", s * .13, x + e * s * .16, q - s * .2, x + e * s * .2, q - s * .05); limb(g, "#8ddc6b", s * .13, x + e * s * .3, q - s * .5, x + e * s * .56, q - s * (.75 + Math.sin(clock * 7 + e) * .1)); limb(g, "#5fb84a", s * .05, x + e * s * .16, q - s * 1.15, x + e * s * .26, q - s * 1.42); oval(g, "#ffd447", x + e * s * .26, q - s * 1.46, s * .08); }
+    oval(g, "#8ddc6b", x, q - s * .42, s * .34, s * .32); oval(g, "#c6f3ae", x, q - s * .38, s * .2, s * .2); oval(g, "#8ddc6b", x, q - s * .92, s * .44, s * .34); face(g, x, q - s * .95, s * .5);
+  }
+}
+const turned = by => [...ORDER.slice(by), ...ORDER.slice(0, by)];
+
+// ---------- maps ----------  ground: beside the trail (two stripes), the trail's edge, the trail (stripes in turn). wind: how much the trail curves.
 const MAPS = [
-  { name: "Snowy Mountain", order: ORDER, wind: 1, ground: ["#e2f0fa", "#eef7fd", "#b9d9ee", "#c6e2f3", "#fff"], puff: ["#fff", "#dff1fb"], falling: ["#ffffffcc"], bell: ["#8a5a36", "#fff"], obstacle: snowyObstacle,
+  { name: "Snowy Mountain", order: ORDER, wind: 1, ground: ["#e2f0fa", "#eef7fd", "#fff", "#c6e2f3", "#b9d9ee"], puff: ["#fff", "#dff1fb"], falling: ["#ffffffcc"], bell: ["#8a5a36", "#fff"], obstacle: snowyObstacle,
     view: () => g.drawImage(sky, -120 - Math.sin(z * .012) * 90, 0),
     sides: things => { for (let n = Math.floor((z - 2) / 3); n < (z + 68) / 3; n++) for (const side of [-1, 1]) things.push({ far: n * 3 - z, draw: far => {
       const r = noise(n * 2 + (side > 0)), [x, y, s] = at(side * (3 + r * 4.5), 0, far), tall = s * (2.6 + r * 1.6); g.drawImage(pine, x - tall * .33, y - tall, tall * .65, tall); } }); },
     finish: () => { g.drawImage(sky, -120, 0); g.fillStyle = "#eef7fd"; g.fillRect(0, HORIZON, W, H); g.drawImage(pine, -40, 330, 330, 500); g.drawImage(pine, 680, 330, 330, 500); } },
-  { name: "Storybook Street", order: [...ORDER].reverse(), wind: .2, ground: ["#c9a5a8", "#d3b0b0", "#8d7fa0", "#988aaa", "#f3dfc9"], puff: PARTY, falling: ["#ffd9e2cc", "#ffe08acc"], bell: ["#2c4a4a", "#ffd447"], obstacle: streetObstacle,
+  { name: "Storybook Street", order: [...ORDER].reverse(), wind: .2, ground: ["#c9a5a8", "#d3b0b0", "#f3dfc9", "#988aaa", "#8d7fa0"], puff: PARTY, falling: ["#ffd9e2cc", "#ffe08acc"], bell: ["#2c4a4a", "#ffd447"], obstacle: streetObstacle,
     view: castleView, walls: shops, sides: streetSides,
     finish: () => { g.drawImage(dusk, -120, 0); g.fillStyle = "#d3b0b0"; g.fillRect(0, 700, W, H); g.drawImage(dusk, 0, HORIZON - 10, 1, 1, 0, HORIZON, W, 270); g.drawImage(castle, 5, 0, 950, 844); shape(g, "#988aaa", [[400, 840], [560, 840], [900, H], [60, H]]); } },
+  { name: "Sunny Beach", order: turned(3), wind: .7, ground: ["#efd394", "#f4dba0", "#fff3d6", "#d09a62", "#c48c55"], puff: ["#f4dba0", "#e0b566", "#fff"], falling: ["#ffffff88"], rise: -.4, bell: ["#a8754a", "#fff"], obstacle: beachObstacle,
+    view: () => g.drawImage(seaside, -120 - Math.sin(z * .012) * 70, 0), walls: sea,
+    sides: things => planted(things, 4, [[palm, 3.6, 1.4], [palm, 3.4, 1.6], [parasol, 1.9, .3], [hutRed, 2.5, .3], [hutTeal, 2.5, .3]], 3.1, 3.2),
+    finish: () => finale(seaside, "#f4dba0", "#d09a62", [[palm, 90, 620], [hutTeal, 880, 400], [parasol, 700, 300]]) },
+  { name: "Enchanted Forest", order: turned(8), wind: 1.3, ground: ["#2f7558", "#347d5e", "#9fdc8c", "#c9a87c", "#bd9b70"], puff: ["#ffd9f0", "#fff3a8", "#c9b3ff"], falling: ["#fff3a8dd", "#c9fff2cc"], rise: -.5, bell: ["#6b4a52", "#9fdc8c"], obstacle: forestObstacle,
+    view: () => g.drawImage(glade, -120 - Math.sin(z * .012) * 90, 0),
+    sides: things => planted(things, 3, [[oak, 4.4, 2], [oak, 4.2, 2], [houseRed, 1.7, .5], [houseBlue, 1.7, .5], [cap, .9, .5], [fern, .9, .4]], 3.1, 4.5),
+    finish: () => finale(glade, "#347d5e", "#c9a87c", [[oak, 60, 680], [houseRed, 860, 400], [fern, 690, 150]]) },
+  { name: "Outer Space", order: turned(13), wind: 1, ground: ["#54488e", "#5b4f97", "#fff", "#ff9fb8", "#ffc58f", "#ffe99a", "#a9e8a4", "#9fd8f5", "#c9b1f7"], puff: ["#c9b1f7", "#fff", "#9fd8f5"], falling: ["#ffffffaa", "#ffe9a8aa"], rise: .3, bell: ["#8d86d8", "#ffd447"], obstacle: spaceObstacle, helmet: true,
+    view: () => g.drawImage(cosmos, -120 - Math.sin(z * .012) * 90, 0),
+    sides: things => planted(things, 4, [[crystals, 1.5, .8], [rocket, 3, .8], [dome, 1.6, .4], [orbPink, 1.3, .7, 2.6], [orbTeal, 1.3, .7, 2.6], [crystals, 1.2, .6]], 3.4, 4.2),
+    finish: () => finale(cosmos, "#5b4f97", "#c9b1f7", [[rocket, 110, 600], [dome, 840, 230], [crystals, 700, 180]]) },
 ];
 
 // One drawing for every buddy, in units of 100 = the buddy's height. Feet at 0,0.
@@ -441,6 +577,9 @@ function buddy(b, x, y, size, { front = false, stride = 0, squash = 1, tilt = 0,
   }
   limb(g, b.scarf, 9, -15, -49, 15, -49); limb(g, b.scarf, 7, 12, -48, 19 + swing * 3, -33);
   if (b.hat) { g.beginPath(); g.ellipse(0, -80, 24, 20, 0, Math.PI, 0); fill(g, b.hat); limb(g, "#fff", 7, -21, -80, 21, -80); oval(g, "#fff", 0, -101, 6.5); }
+  if (MAPS[map].helmet && phase !== "lobby") {  // a glass bubble, tall enough for long ears
+    const tall = b.ears === "long" ? 50 : 40; oval(g, "#cfeaff1e", 0, -45 - tall * .85, 37, tall); g.lineWidth = 2; g.strokeStyle = "#e8f6ffcc"; g.stroke(); oval(g, "#ffffff99", -20, -58 - tall * .85, 4, 11, .5);
+  }
   g.restore();
 }
 function runner(p) {
@@ -476,6 +615,7 @@ function lobby(p) {
 function mapScreen(p) {
   scene(p, true);
   words("Where shall we go?", W / 2, 90, 76, "#c4452f"); words(MAPS[map].name, W / 2, 210, 88);
+  MAPS.forEach((_, i) => { oval(g, "#fff", W / 2 + (i - (MAPS.length - 1) / 2) * 46, 296, 15); oval(g, i === map ? "#c4452f" : "#a9bccb", W / 2 + (i - (MAPS.length - 1) / 2) * 46, 296, 10); });
   const o = Math.sin(now * 5) * 8; words("◀", 100 - o, 560, 110); words("▶", W - 100 + o, 560, 110);
   buddy(BUDDIES[p.buddy], W / 2, 890, 330, { front: true, stride: now * 5, up: true });
   button("A", 340, 960, 34); words("Let's go", 470, 962, 44); button("B", 610, 960, 34); words("Back", 700, 962, 44);
@@ -501,8 +641,8 @@ function draw() {
     }
     if (p.mode === "run" && now - musicSaid < 2) words(`Music: ${Music.choice}`, W / 2, 1020, 46);
     p.bits.forEach(b => { g.globalAlpha = Math.min(1, b.life * 2); oval(g, b.color, b.x, b.y, b.size); }); g.globalAlpha = 1;
-    const falling = MAPS[phase === "lobby" || p.mode === "pick" || p.mode === "wait" ? 0 : map].falling;
-    for (let i = 0; i < 26; i++) oval(g, falling[i % falling.length], (noise(i) * W + Math.sin(now + i) * 30 + W) % W, (noise(i + 50) * H + now * (60 + i * 4)) % H, 3 + i % 4);
+    const { falling, rise = 1 } = MAPS[phase === "lobby" || p.mode === "pick" || p.mode === "wait" ? 0 : map];
+    for (let i = 0; i < 26; i++) oval(g, falling[i % falling.length], (noise(i) * W + Math.sin(now + i) * 30 + W) % W, ((noise(i + 50) * H + now * (60 + i * 4) * rise) % H + H) % H, 3 + i % 4);
     g.restore();
   }
   g.fillStyle = "#17324a"; g.fillRect(W - 5, 0, 10, H);
