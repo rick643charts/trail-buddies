@@ -8,10 +8,70 @@
 <body>
 <canvas id="c" width="1920" height="1080"></canvas>
 <script>
-// Two friends run the same trail side by side. Nothing can be lost: a bump is a wobble and a puff of snow.
-const A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
+// Background music by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0
+// (https://creativecommons.org/licenses/by/4.0/). Compressed to smaller files and evened out in volume, otherwise unchanged.
+const Music = (() => {
+  const FROM = "https://rick643charts.github.io/coloring-game/music/";
+  const THEMES = {
+    Calm: ["Morning", "Evening", "Almost Bliss", "Crinoline Dreams", "Canon in D for Two Harps", "Teddy Bear Waltz"],
+    Christmas: ["Silent Night", "It Came Upon a Midnight Clear", "Nouvelle Noel", "Deck the Halls A", "Deck the Halls B", "We Wish you a Merry Christmas"],
+    Country: ["Fireflies and Stardust", "Porch Swing Days - slower", "Cattails", "Comin Round the Mountain", "Bama Country", "River Valley Breakdown"],
+  };
+  const CHOICES = [...Object.keys(THEMES), "Off"], RETRY = 20000;
+  const audio = new Audio();
+  let choice = "Calm", pressed = false, queue = [], title = "", loading = null, retryAt = 0;
+
+  const address = (theme, name) => FROM + `${theme} ${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".mp3";
+  const shuffled = list => list.map(v => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map(v => v[1]);
+
+  function clear() {
+    loading?.abort(); loading = null; title = "";
+    audio.pause();
+    if (audio.src) { URL.revokeObjectURL(audio.src); audio.removeAttribute("src"); }
+  }
+  // Every track of the theme plays once, in a new order, before any repeats.
+  async function next() {
+    clear();
+    if (choice === "Off") return;
+    if (!queue.length) queue = shuffled(THEMES[choice]);
+    const mine = loading = new AbortController(), name = queue[0];
+    try {
+      const reply = await fetch(address(choice, name), { signal: mine.signal });
+      if (!reply.ok) throw new Error(reply.status);
+      const sound = await reply.blob();
+      if (loading !== mine) return;
+      queue.shift(); loading = null; title = name;
+      audio.src = URL.createObjectURL(sound);
+      play();
+    } catch {  // no internet: the game goes on without music and tries again later
+      if (loading === mine) { loading = null; retryAt = Date.now() + RETRY; }
+    }
+  }
+  function play() { if (!document.hidden) audio.play().catch(() => {}); }  // refused until a press: start() tries again
+  // Browsers only allow sound after a press, so the game calls this on every press.
+  function start() {
+    pressed = true;
+    if (choice === "Off" || loading) return;
+    if (title) { if (audio.paused) play(); }
+    else if (Date.now() >= retryAt) next();
+  }
+  function set(value) {
+    if (!CHOICES.includes(value) || value === choice) return;
+    choice = value; queue = []; retryAt = 0; clear();
+    if (pressed) start();
+  }
+  audio.onended = audio.onerror = () => { if (title) next(); };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); else if (pressed) start(); });
+
+  return { start, set, step: () => set(CHOICES[(CHOICES.indexOf(choice) + 1) % CHOICES.length]), THEMES, address, audio,
+    get choice() { return choice; }, get title() { return title; } };
+})();
+</script>
+<script>
+// Two friends run the same trail side by side. Nothing can be lost: a bump is a wobble and a little puff.
+const A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, MENU = 9, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
 const W = 960, H = 1080, HORIZON = 430, SPEED = 8, NOTICE = 1.7, COUNTDOWN = 3, FONT = '"Trebuchet MS",sans-serif';
-const g = document.getElementById("c").getContext("2d");
+let g = document.getElementById("c").getContext("2d");
 const BUDDIES = [
   { name: "Poppy", coat: "#c4552f", dark: "#5b2b22", light: "#fbe6cf", scarf: "#1f9a94", ears: "round", tail: "ringed" },
   { name: "Nilla", coat: "#f2dcc2", dark: "#d99a8f", light: "#fffaf2", scarf: "#c43a86", ears: "long", tail: "puff" },
@@ -19,13 +79,18 @@ const BUDDIES = [
   { name: "Pebble", coat: "#34405f", dark: "#222b43", light: "#ffffff", scarf: "#d2453a", ears: "none", tail: "none", hat: "#d2453a", beak: "#f2952b" },
 ];
 
-// The course is the same for both players. kind: log = jump, branch = duck, bell = press X, drift = steer around.
+// The course is the same for both players; each map has its own order. kind: log = jump, branch = duck, bell = press X, drift = steer around.
 const COURSE = [], STARS = [];
-["log", "branch", "bell", "log", "drift", "branch", "bell", "log", "log", "drift", "branch", "bell", "drift", "log", "branch", "bell", "log", "branch", "drift", "log", "bell"].forEach((kind, i) => {
-  const z = 40 + i * 28, lane = [-1, 0, 1][i * 2 % 3];
-  COURSE.push({ kind, z, lane });
-  for (let k = 0; k < 4; k++) STARS.push({ z: z + 9 + k * 3, lane: [0, 1, -1, 0, -1, 1][i % 6] });
-});
+const ORDER = ["log", "branch", "bell", "log", "drift", "branch", "bell", "log", "log", "drift", "branch", "bell", "drift", "log", "branch", "bell", "log", "branch", "drift", "log", "bell"];
+function lay(order) {
+  COURSE.length = STARS.length = 0;
+  order.forEach((kind, i) => {
+    const z = 40 + i * 28, lane = [-1, 0, 1][i * 2 % 3];
+    COURSE.push({ kind, z, lane });
+    for (let k = 0; k < 4; k++) STARS.push({ z: z + 9 + k * 3, lane: [0, 1, -1, 0, -1, 1][i % 6] });
+  });
+}
+lay(ORDER);
 const FINISH = COURSE.at(-1).z + 34;
 const noise = n => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
 
@@ -44,13 +109,16 @@ function chime(notes, length = .18, gap = .07) {
   } catch {}
 }
 
+try { Music.set(localStorage.getItem("trail-buddies-music")); } catch {}
+
 // ---------- the shared run ----------
-let phase = "lobby", clock = 0, z = 0;  // lobby, run, party
+let phase = "lobby", clock = 0, z = 0, map = 0, musicSaid = -9;  // lobby, map, run, party
 const players = ["left", "right"].map((side, i) => ({ side, i, mode: "wait", pad: null, before: [], buddy: i, helper: false, bits: [] }));
 const joined = () => players.filter(p => p.mode !== "wait");
 
 function fresh(p) { Object.assign(p, { mode: "run", x: 0, air: 0, airFor: 0, duck: 0, wobble: 0, stars: 0, got: new Set(), done: new Map(), bits: [] }); }
-function begin() { phase = "run"; clock = -COUNTDOWN; z = 0; players.filter(p => p.mode === "ready").forEach(fresh); chime([523, 659, 784]); }
+function chooseMap() { phase = "map"; clock = z = 0; }
+function begin() { lay(MAPS[map].order); phase = "run"; clock = -COUNTDOWN; z = 0; players.filter(p => p.mode === "ready").forEach(fresh); chime([523, 659, 784]); }
 function ahead(p) { return COURSE.find(o => o.z > z && !p.done.has(o)); }
 const secondsTo = o => (o.z - z) / SPEED;
 
@@ -82,7 +150,7 @@ function meet(p, o) {
   p.done.set(o, ok ? "great" : "oops");
   if (o.kind === "bell") return chime([784, 988], .4);  // the bell rings by itself, just more quietly
   if (ok) { if (o.kind !== "drift") { chime([659, 880], .2); burst(p, W / 2, 700, ["#ffd447", "#fff"], 10); } return; }
-  p.wobble = 1; chime([294, 349, 294], .15, .08); burst(p, W / 2 + p.x * 130, 830, ["#fff", "#dff1fb"], 26, 360);
+  p.wobble = 1; chime([294, 349, 294], .15, .08); burst(p, W / 2 + p.x * 130, 830, MAPS[map].puff, 26, 360);
 }
 
 function control(p, pad, dt) {
@@ -90,18 +158,24 @@ function control(p, pad, dt) {
   p.before = down;
   const [ax, ay] = pad.axes, dx = down[LEFT] ? -1 : down[RIGHT] ? 1 : Math.abs(ax) > .3 ? ax : 0, low = down[DOWN] || down[B] || ay > .55;
   const flick = dx && !p.flicked ? Math.sign(dx) : 0; p.flicked = !!dx;
-  if (p.mode === "pick" || p.mode === "ready") {
+  if (down.some((on, b) => on && !old[b])) Music.start();
+  if (hit(MENU)) { Music.step(); musicSaid = now; try { localStorage.setItem("trail-buddies-music", Music.choice); } catch {} }
+  if (phase === "map" && p.mode === "ready") {  // either player chooses for both
+    if (flick) { map = (map + flick + MAPS.length) % MAPS.length; z = 0; chime([523]); }
+    if (hit(B)) { p.mode = "pick"; phase = "lobby"; }
+    else if (hit(A) && clock > .4) begin();  // the pause keeps a double press from skipping the choice
+  } else if (p.mode === "pick" || p.mode === "ready") {
     if (p.mode === "pick" && flick) { p.buddy = (p.buddy + flick + BUDDIES.length) % BUDDIES.length; chime([523]); }
     if (hit(Y)) { p.helper = !p.helper; chime([440, 554]); }
     if (hit(B)) p.mode = "pick";
     if (hit(A)) {
       p.mode = "ready"; chime([523, 784]);
       if (phase === "run") fresh(p), COURSE.forEach(o => o.z <= z && p.done.set(o, "great"));  // drop into the run already going
-      else if (joined().every(q => q.mode === "ready")) begin();
+      else if (joined().every(q => q.mode === "ready")) chooseMap();
     }
   } else if (phase === "party") {
     if (clock < 1.5) return;  // so mashing buttons at the finish does not skip the party
-    if (hit(A) || hit(Y)) { phase = "lobby"; players.forEach(q => { if (q.mode === "run") q.mode = "pick"; }); if (hit(A)) p.mode = "ready"; if (joined().every(q => q.mode === "ready")) begin(); }
+    if (hit(A) || hit(Y)) { phase = "lobby"; players.forEach(q => { if (q.mode === "run") q.mode = "pick"; }); if (hit(A)) p.mode = "ready"; if (joined().every(q => q.mode === "ready")) chooseMap(); }
   } else if (p.mode === "run" && clock > 0) {
     p.x = Math.max(-1.35, Math.min(1.35, p.x + dx * 3.2 * dt));
     if (hit(A)) jump(p);
@@ -112,6 +186,7 @@ function control(p, pad, dt) {
 
 function step(dt) {
   if (phase !== "lobby") clock += dt;
+  if (phase === "map") z += 3 * dt;
   if (phase === "run" && clock > 0) {
     z += SPEED * dt;
     for (const p of players.filter(p => p.mode === "run")) {
@@ -165,27 +240,41 @@ const pine = document.createElement("canvas"); pine.width = 300; pine.height = 4
   [[60, 170, 78], [140, 280, 108], [230, 400, 140]].forEach(([top, base, w]) => { shape(c, "#2d6b5c", [[150, top - 50], [150 + w, base], [150 - w, base]]); shape(c, "#f4fbff", [[150, top - 50], [150 + w * .55, top + (base - top) * .42], [150 + w * .2, top + (base - top) * .3], [150 - w * .1, top + (base - top) * .5], [150 - w * .5, top + (base - top) * .38]]); });
 }
 
-const bend = far => Math.sin(z * .012) * .0042 * far * far;  // the trail winds gently
+const bend = far => Math.sin(z * .012) * .0042 * MAPS[map].wind * far * far;  // the trail winds gently
 function at(x, y, far) { const s = 920 / (far + 4); return [W / 2 + (x + bend(far)) * s, HORIZON + (2.05 - y) * s, s]; }
 
-function scene(p) {
-  g.drawImage(sky, -120 - Math.sin(z * .012) * 90, 0);
-  g.fillStyle = "#eef7fd"; g.fillRect(0, HORIZON, W, H - HORIZON);
+// Both halves show the same scenery, so it is painted once per frame and copied to each.
+const back = document.createElement("canvas"); back.width = W; back.height = H;
+const backG = back.getContext("2d", { alpha: false });
+let painted = -1;
+function scenery() {
+  if (painted === now) return;
+  painted = now;
+  const screen = g; g = backG;
+  const m = MAPS[map], [flat1, flat2, path1, path2, edge] = m.ground;
+  m.view(z / FINISH);
+  g.fillStyle = flat2; g.fillRect(0, HORIZON, W, H - HORIZON);
   for (let n = Math.floor((z + 72) / 4); n >= Math.floor((z - 3) / 4); n--) {  // trail, in stripes that show the speed
     const near = Math.max(-2.9, n * 4 - z), far = n * 4 + 4 - z;
     if (far <= near) continue;
     const quad = (color, a, b) => { const [x1, y1] = at(a, 0, near), [x2] = at(b, 0, near), [x3, y3] = at(b, 0, far), [x4] = at(a, 0, far); shape(g, color, [[x1, y1 + 1], [x2, y1 + 1], [x3, y3], [x4, y3]]); };
-    quad(n % 2 ? "#e2f0fa" : "#eef7fd", -30, 30); quad(n % 2 ? "#b9d9ee" : "#c6e2f3", -2, 2); quad("#fff", -2.12, -1.96); quad("#fff", 1.96, 2.12);
+    quad(n % 2 ? flat1 : flat2, -30, 30); quad(n % 2 ? path1 : path2, -2, 2); quad(edge, -2.12, -1.96); quad(edge, 1.96, 2.12);
   }
+  m.walls?.();
+  g = screen;
+}
+function scene(p, preview = false) {
+  scenery(); g.drawImage(back, 0, 0);
   const things = [];
-  for (let n = Math.floor((z - 2) / 3); n < (z + 68) / 3; n++) for (const side of [-1, 1]) things.push({ far: n * 3 - z, draw: far => {
-    const r = noise(n * 2 + (side > 0)), [x, y, s] = at(side * (3 + r * 4.5), 0, far), tall = s * (2.6 + r * 1.6); g.drawImage(pine, x - tall * .33, y - tall, tall * .65, tall); } });
-  for (const o of COURSE) if (o.z > z - 2.5 && o.z < z + 68) things.push({ far: o.z - z, draw: far => obstacle(p, o, far) });
-  for (const s of STARS) if (s.z > z - .5 && s.z < z + 50 && !p.got.has(s)) things.push({ far: s.z - z, draw: far => { const [x, y, k] = at(s.lane, .75 + Math.sin(clock * 4 + s.z) * .08, far); star(g, x, y, k * .24); } });
-  if (FINISH < z + 68) things.push({ far: FINISH - z, draw: arch });
+  MAPS[map].sides(things);
+  if (!preview) {
+    for (const o of COURSE) if (o.z > z - 2.5 && o.z < z + 68) things.push({ far: o.z - z, draw: far => obstacle(p, o, far) });
+    for (const s of STARS) if (s.z > z - .5 && s.z < z + 50 && !p.got.has(s)) things.push({ far: s.z - z, draw: far => { const [x, y, k] = at(s.lane, .75 + Math.sin(clock * 4 + s.z) * .08, far); star(g, x, y, k * .24); } });
+    if (FINISH < z + 68) things.push({ far: FINISH - z, draw: arch });
+  }
   things.sort((a, b) => b.far - a.far);
   things.filter(t => t.far > 0).forEach(t => t.draw(t.far));
-  runner(p);
+  if (!preview) runner(p);
   things.filter(t => t.far <= 0 && t.far > -2.6).forEach(t => t.draw(t.far));
 }
 function arch(far) {
@@ -194,7 +283,17 @@ function arch(far) {
   g.fillStyle = "#e0524a"; g.fillRect(x - 2.6 * s, y - 4.1 * s, 5.2 * s, s * .85); words("HOORAY!", x, y - 3.66 * s, s * .6, "#fff", null);
 }
 function obstacle(p, o, far) {
-  const [x, y, s] = at(o.kind === "drift" ? o.lane : 0, 0, far), state = p.done.get(o);
+  const [x, y, s] = at(o.kind === "drift" ? o.lane : 0, 0, far), state = p.done.get(o), m = MAPS[map];
+  if (o.kind === "bell") bellPost(state, x, y, s, ...m.bell); else m.obstacle(o, state, x, y, s);
+}
+function bellPost(state, x, y, s, post, trim) {
+  for (const side of [-1, 1]) limb(g, post, s * .24, x + side * 2.2 * s, y, x + side * 2.2 * s, y - 3.4 * s);
+  limb(g, post, s * .28, x - 2.4 * s, y - 3.4 * s, x + 2.4 * s, y - 3.4 * s); limb(g, trim, s * .14, x - 2.3 * s, y - 3.58 * s, x + 2.3 * s, y - 3.58 * s);
+  g.save(); g.translate(x, y - 3.3 * s); g.rotate(state ? Math.sin(clock * 14) * .45 : 0);
+  oval(g, "#b9780f", 0, s * .92, s * .13); shape(g, "#f3b92c", [[-s * .14, 0], [s * .14, 0], [s * .3, s * .55], [s * .48, s * .85], [-s * .48, s * .85], [-s * .3, s * .55]]); g.restore();
+}
+
+function snowyObstacle(o, state, x, y, s) {
   if (o.kind === "log") {
     limb(g, "#7b4d2e", s * .46, x - 1.8 * s, y - s * .22, x + 1.8 * s, y - s * .22); limb(g, "#fff", s * .16, x - 1.7 * s, y - s * .42, x + 1.6 * s, y - s * .42);
     oval(g, "#d9a66d", x + 1.86 * s, y - s * .22, s * .16, s * .22); oval(g, "#a87645", x + 1.86 * s, y - s * .22, s * .08, s * .11);
@@ -208,13 +307,113 @@ function obstacle(p, o, far) {
     oval(g, "#c5dcec", x, y, s * .62, s * .14); oval(g, "#fff", x, y - s * .28, s * .5, s * .42); oval(g, "#fff", x, y - s * .8, s * .32);
     oval(g, "#26384a", x - s * .11, y - s * .84, s * .045); oval(g, "#26384a", x + s * .11, y - s * .84, s * .045); shape(g, "#f08a24", [[x - s * .04, y - s * .76], [x + s * .05, y - s * .76], [x, y - s * .62]]);
     limb(g, "#e0524a", s * .12, x - s * .24, y - s * .56, x + s * .24, y - s * .56);
-  } else {
-    for (const side of [-1, 1]) limb(g, "#8a5a36", s * .24, x + side * 2.2 * s, y, x + side * 2.2 * s, y - 3.4 * s);
-    limb(g, "#8a5a36", s * .28, x - 2.4 * s, y - 3.4 * s, x + 2.4 * s, y - 3.4 * s); limb(g, "#fff", s * .14, x - 2.3 * s, y - 3.58 * s, x + 2.3 * s, y - 3.58 * s);
-    g.save(); g.translate(x, y - 3.3 * s); g.rotate(state ? Math.sin(clock * 14) * .45 : 0);
-    oval(g, "#b9780f", 0, s * .92, s * .13); shape(g, "#f3b92c", [[-s * .14, 0], [s * .14, 0], [s * .3, s * .55], [s * .48, s * .85], [-s * .48, s * .85], [-s * .3, s * .55]]); g.restore();
   }
 }
+
+// ---------- the storybook street: lit shops at dusk, with a castle that grows as the buddies run ----------
+const dusk = document.createElement("canvas"); dusk.width = W + 240; dusk.height = HORIZON + 40;
+{ const c = dusk.getContext("2d"), v = c.createLinearGradient(0, 0, 0, HORIZON);
+  v.addColorStop(0, "#4a4f9c"); v.addColorStop(.55, "#b57fb8"); v.addColorStop(1, "#ffc796"); c.fillStyle = v; c.fillRect(0, 0, dusk.width, dusk.height);
+  for (let i = 0; i < 40; i++) oval(c, "#fff6d8", noise(i) * dusk.width, noise(i + 90) * 210, 1.5 + noise(i + 30) * 2);
+  for (const [x, y, k] of [[210, 210, 1], [930, 170, 1.2], [560, 90, .7]]) for (const [dx, dy, rx] of [[-50, 8, 60], [0, -8, 66], [56, 8, 54]]) oval(c, "#ffdcc8aa", x + dx * k, y + dy * k, rx * k, 20 * k);
+}
+const castle = document.createElement("canvas"); castle.width = 900; castle.height = 800;
+{ const c = castle.getContext("2d");
+  const tower = (x, wide, top, roof, wall, shade) => {
+    c.fillStyle = wall; c.fillRect(x - wide / 2, top, wide, 800 - top); c.fillStyle = shade; c.fillRect(x + wide * .2, top, wide * .3, 800 - top);
+    c.fillRect(x - wide * .58, top - 6, wide * 1.16, 20);
+    const h = wide * 1.7; shape(c, roof, [[x - wide * .66, top], [x, top - h], [x + wide * .66, top]]); shape(c, "#00000022", [[x + wide * .14, top], [x, top - h], [x + wide * .66, top]]);
+    limb(c, "#6a4a3a", 4, x, top - h, x, top - h - 40); shape(c, "#ffd447", [[x, top - h - 40], [x + 34, top - h - 28], [x, top - h - 16]]);
+    for (let y = top + 44; y < 640; y += 92) { oval(c, "#ffe9a3", x, y, wide * .13); c.fillRect(x - wide * .13, y, wide * .26, 26); }
+  };
+  tower(450, 130, 300, "#1f8f8a", "#f0c99a", "#dcae80");
+  tower(330, 86, 400, "#a8446f", "#e9bd8e", "#d3a274"); tower(570, 86, 370, "#a8446f", "#e9bd8e", "#d3a274");
+  tower(200, 100, 470, "#1f8f8a", "#f0c99a", "#dcae80"); tower(700, 100, 490, "#1f8f8a", "#f0c99a", "#dcae80");
+  tower(80, 84, 580, "#a8446f", "#e9bd8e", "#d3a274"); tower(820, 84, 570, "#a8446f", "#e9bd8e", "#d3a274");
+  c.fillStyle = "#f6d5aa"; c.fillRect(60, 650, 780, 150); for (let x = 60; x < 840; x += 52) c.fillRect(x, 626, 30, 30);
+  c.fillStyle = "#f0c99a"; c.fillRect(350, 590, 200, 210); for (let x = 350; x < 550; x += 43) c.fillRect(x, 566, 28, 30);
+  oval(c, "#8a4b34", 450, 700, 62); c.fillRect(388, 700, 124, 100); oval(c, "#ffdf8e", 450, 706, 48); c.fillRect(402, 706, 96, 94);
+  for (const x of [130, 265, 635, 770]) { oval(c, "#ffe9a3", x, 706, 15); c.fillRect(x - 15, 706, 30, 34); }
+}
+function castleView(done) {
+  const [x] = at(0, 0, 68), size = .5 + .62 * done * done;
+  g.drawImage(dusk, -120 - Math.sin(z * .012) * 30, 0); g.drawImage(castle, x - 450 * size, HORIZON + 6 - 800 * size, 900 * size, 800 * size);
+}
+const WALL = 3.7, SHOP = 8, SHOPS = [["#e79a78", "#fff0d8", "#b8443c"], ["#8fb59a", "#f7f1dc", "#2f7d6b"], ["#8facd0", "#fff6e6", "#d9803a"], ["#d98ba0", "#fff0e6", "#7b4a8f"], ["#e6c274", "#fff8e2", "#2f6f9f"], ["#ab93c9", "#fbeefc", "#c43a68"]];
+// A flat piece between two depths and two heights; it may lean from x0 to x1.
+function panel(color, side, z0, z1, y0, y1, x0 = WALL, x1 = x0) {
+  const a = Math.max(-2.9, z0 - z), b = z1 - z;
+  if (b > a) shape(g, color, [at(side * x0, y0, a), at(side * x1, y1, a), at(side * x1, y1, b), at(side * x0, y0, b)]);
+}
+function shops() {
+  for (let n = Math.floor(Math.min(z + 72, FINISH) / SHOP); n >= Math.floor((z - 3) / SHOP); n--) for (const side of [-1, 1]) {
+    const id = n * 2 + (side > 0), [wall, trim, accent] = SHOPS[((id * 5 + (n >> 1)) % 6 + 6) % 6], z0 = n * SHOP + .3, z1 = z0 + SHOP - .6, tall = 4.6 + noise(id) * 1.5, near = z0 - z;
+    if (near > -2.9) {  // the end that faces the players
+      const [x1, y1] = at(side * WALL, 0, near), [x2, y2] = at(side * 9, tall, near);
+      shape(g, wall, [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]); shape(g, "#2b1f4a55", [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]);
+    }
+    panel(wall, side, z0, z1, 0, tall);
+    if (id % 3 === 0) { const a = Math.max(-2.9, near), b = z1 - z; if (b > a) shape(g, accent, [at(side * WALL, tall, a), at(side * WALL, tall + 1.3, Math.max(a, (near + b) / 2)), at(side * WALL, tall, b)]); }
+    panel(trim, side, z0, z1, tall - .22, tall + .08);
+    if (near > 34) continue;  // too small to see more
+    panel(trim, side, z0, z1, 2.42, 2.56); panel(accent, side, z0, z1, 0, .45);
+    for (let i = 0; i < 3; i++) { const w = z0 + .8 + i * 2.2; panel(trim, side, w - .15, w + 1.35, 2.95, tall - .5); panel("#ffe39a", side, w, w + 1.2, 3.08, tall - .64); }
+    panel(trim, side, z0 + .4, z0 + 4.5, .5, 2.1); panel("#ffdf8e", side, z0 + .55, z0 + 4.35, .6, 2); panel(accent, side, z0 + 5.2, z0 + 6.8, 0, 2); panel("#ffe9b0", side, z0 + 5.5, z0 + 6.5, 1, 1.8);
+    for (let i = 0; i < 6; i++) panel(i % 2 ? "#fff6ea" : accent, side, z0 + .2 + i * .75, z0 + .95 + i * .75, 2.35, 1.8, WALL, WALL - .75);
+  }
+}
+const SIGNS = [  // hanging shop signs, around 0,0 with a radius of 1
+  s => { shape(g, "#d98a4b", [[-s * .4, s * .05], [s * .4, s * .05], [0, s * .8]]); oval(g, "#ff9fb6", 0, -s * .2, s * .44); },
+  s => { shape(g, "#5aa7c7", [[-s * .45, 0], [s * .45, 0], [s * .3, s * .62], [-s * .3, s * .62]]); oval(g, "#ff9fb6", 0, -s * .1, s * .5, s * .32); oval(g, "#d2453a", 0, -s * .48, s * .15); },
+  s => { shape(g, "#c4452f", [[-s * .6, -s * .4], [0, -s * .25], [s * .6, -s * .4], [s * .6, s * .4], [0, s * .55], [-s * .6, s * .4]]); limb(g, "#fff", s * .08, 0, -s * .2, 0, s * .48); },
+  s => star(g, 0, 0, s * .6),
+];
+function streetSides(things) {
+  for (let n = Math.floor((z - 2) / 4); n < (z + 60) / 4; n++) for (const side of [-1, 1]) things.push({ far: n * 4 - z, draw: far => {
+    if (n % 2) {  // lamp
+      const [x, y, s] = at(side * 2.65, 0, far);
+      limb(g, "#2c4a4a", s * .1, x, y, x, y - s * 2.7); limb(g, "#2c4a4a", s * .2, x, y - s * .06, x, y - s * .2); oval(g, "#ffe08a55", x, y - s * 2.9, s * .5); oval(g, "#fff3c0", x, y - s * 2.9, s * .22); limb(g, "#2c4a4a", s * .08, x - s * .16, y - s * 3.14, x + s * .16, y - s * 3.14);
+    } else if (n * 4 % SHOP === 0 && n * 4 < FINISH && n % 4) {  // sign
+      const [x, y, s] = at(side * (WALL - .55), 2.95, far);
+      limb(g, "#2c4a4a", s * .07, x - side * s * .45, y - s * .5, x + side * s * .55, y - s * .5); oval(g, "#5b3a4a", x, y, s * .46); oval(g, "#fff6e6", x, y, s * .4);
+      g.save(); g.translate(x, y); SIGNS[(n >> 2) % 2 * 2 + (side > 0)](s * .4); g.restore();
+    } else {  // round tree in a tub
+      const [x, y, s] = at(side * 2.8, 0, far);
+      shape(g, "#b8604a", [[x - s * .26, y - s * .4], [x + s * .26, y - s * .4], [x + s * .2, y], [x - s * .2, y]]); limb(g, "#6d4630", s * .08, x, y - s * .4, x, y - s * .8);
+      oval(g, "#3f7f5a", x, y - s * 1.1, s * .42); oval(g, "#57996b", x - s * .1, y - s * 1.2, s * .26); for (let i = 0; i < 5; i++) oval(g, "#ffd9e2", x + (noise(i + 3) - .5) * s * .6, y - s * (.85 + noise(i + 9) * .5), s * .05);
+    }
+  } });
+}
+const BALLOONS = [["#ff6f91", -.42, 1.75], ["#58c7e8", .42, 1.8], ["#ffd447", -.2, 2.12], ["#8ddc6b", .22, 2.16], ["#b98cf0", 0, 1.72]];
+function streetObstacle(o, state, x, y, s) {
+  if (o.kind === "log") {  // flower box
+    shape(g, "#7a4a86", [[x - 1.9 * s, y - s * .42], [x + 1.9 * s, y - s * .42], [x + 1.75 * s, y], [x - 1.75 * s, y]]); limb(g, "#fff0d8", s * .08, x - 1.88 * s, y - s * .4, x + 1.88 * s, y - s * .4);
+    for (let i = -6; i <= 6; i++) { oval(g, "#4c8f5e", x + i * .29 * s, y - s * .5, s * .19, s * .13); }
+    for (let i = -6; i <= 6; i++) { const fy = y - s * (.6 + (i & 1) * .1); oval(g, ["#ff7f9f", "#ffd447", "#fff"][(i + 6) % 3], x + i * .29 * s, fy, s * .12); oval(g, i % 3 ? "#fff3c0" : "#f0a030", x + i * .29 * s, fy, s * .045); }
+  } else if (o.kind === "branch") {  // low string of flags
+    for (const side of [-1, 1]) { limb(g, "#fff0d8", s * .2, x + side * 2.3 * s, y, x + side * 2.3 * s, y - 2.5 * s); for (let i = 0; i < 4; i++) limb(g, "#d2453a", s * .2, x + side * 2.3 * s, y - s * (.3 + i * .6), x + side * 2.3 * s, y - s * (.45 + i * .6)); oval(g, "#ffd447", x + side * 2.3 * s, y - 2.65 * s, s * .18); }
+    limb(g, "#fff0d8", s * .1, x - 2.3 * s, y - 1.95 * s, x + 2.3 * s, y - 1.95 * s);
+    for (let i = -4; i <= 4; i++) shape(g, ["#d2453a", "#ffd447", "#1f9a94"][(i + 4) % 3], [[x + (i * .5 - .25) * s, y - 1.95 * s], [x + (i * .5 + .25) * s, y - 1.95 * s], [x + (i * .5 + Math.sin(clock * 4 + i) * .06) * s, y - 1.25 * s]]);
+  } else {  // balloon stand; after a bump the balloons fly off
+    const loose = state === "oops" ? 1.2 : 0;
+    for (const [color, bx, by] of BALLOONS) { const ux = x + bx * s * (1 + loose), uy = y - (by + loose) * s; if (!loose) { g.beginPath(); g.moveTo(x, y - s * .8); g.lineTo(ux, uy); g.lineWidth = s * .025; g.strokeStyle = "#fff6ea"; g.stroke(); } oval(g, color, ux, uy, s * .25, s * .3); oval(g, "#ffffff99", ux - s * .08, uy - s * .1, s * .06, s * .09); }
+    if (loose) return;
+    oval(g, "#2b1f4a55", x, y, s * .6, s * .12); g.fillStyle = "#d2453a"; g.fillRect(x - s * .45, y - s * .82, s * .9, s * .6); g.fillStyle = "#fff0d8"; for (let i = 0; i < 3; i++) g.fillRect(x + (i * .3 - .37) * s, y - s * .82, s * .14, s * .6);
+    for (const side of [-1, 1]) { oval(g, "#5b3a4a", x + side * s * .3, y - s * .14, s * .15); oval(g, "#ffd447", x + side * s * .3, y - s * .14, s * .06); }
+  }
+}
+
+// ---------- maps ----------  ground: beside the trail (two stripes), the trail (two stripes), its edge. wind: how much the trail curves.
+const MAPS = [
+  { name: "Snowy Mountain", order: ORDER, wind: 1, ground: ["#e2f0fa", "#eef7fd", "#b9d9ee", "#c6e2f3", "#fff"], puff: ["#fff", "#dff1fb"], falling: ["#ffffffcc"], bell: ["#8a5a36", "#fff"], obstacle: snowyObstacle,
+    view: () => g.drawImage(sky, -120 - Math.sin(z * .012) * 90, 0),
+    sides: things => { for (let n = Math.floor((z - 2) / 3); n < (z + 68) / 3; n++) for (const side of [-1, 1]) things.push({ far: n * 3 - z, draw: far => {
+      const r = noise(n * 2 + (side > 0)), [x, y, s] = at(side * (3 + r * 4.5), 0, far), tall = s * (2.6 + r * 1.6); g.drawImage(pine, x - tall * .33, y - tall, tall * .65, tall); } }); },
+    finish: () => { g.drawImage(sky, -120, 0); g.fillStyle = "#eef7fd"; g.fillRect(0, HORIZON, W, H); g.drawImage(pine, -40, 330, 330, 500); g.drawImage(pine, 680, 330, 330, 500); } },
+  { name: "Storybook Street", order: [...ORDER].reverse(), wind: .2, ground: ["#c9a5a8", "#d3b0b0", "#8d7fa0", "#988aaa", "#f3dfc9"], puff: PARTY, falling: ["#ffd9e2cc", "#ffe08acc"], bell: ["#2c4a4a", "#ffd447"], obstacle: streetObstacle,
+    view: castleView, walls: shops, sides: streetSides,
+    finish: () => { g.drawImage(dusk, -120, 0); g.fillStyle = "#d3b0b0"; g.fillRect(0, 700, W, H); g.drawImage(dusk, 0, HORIZON - 10, 1, 1, 0, HORIZON, W, 270); g.drawImage(castle, 5, 0, 950, 844); shape(g, "#988aaa", [[400, 840], [560, 840], [900, H], [60, H]]); } },
+];
 
 // One drawing for every buddy, in units of 100 = the buddy's height. Feet at 0,0.
 function buddy(b, x, y, size, { front = false, stride = 0, squash = 1, tilt = 0, up = false } = {}) {
@@ -246,7 +445,7 @@ function buddy(b, x, y, size, { front = false, stride = 0, squash = 1, tilt = 0,
 }
 function runner(p) {
   const t = p.air > 0 ? 1 - p.air / p.airFor : 0, y = 4 * t * (1 - t) * 1.35, [x, ground, s] = at(p.x, 0, 0);
-  oval(g, "#8fb7d066", x, ground, s * (.5 - y * .12), s * .11);
+  oval(g, "#3b4a7a44", x, ground, s * (.5 - y * .12), s * .11);
   buddy(BUDDIES[p.buddy], x, ground - y * s, s * 1.45, { stride: clock > 0 ? clock * 13 : 0, squash: p.duck > 0 ? .55 : 1, tilt: p.wobble ? Math.sin(p.wobble * 22) * .3 * p.wobble : 0, up: p.air > 0 });
 }
 
@@ -271,12 +470,20 @@ function lobby(p) {
   words(p.mode === "ready" ? "Ready!" : "Pick your buddy", W / 2, 120, 80, "#c4452f");
   if (p.mode === "pick") { const o = Math.sin(now * 5) * 8; words("◀", 110 - o, 560, 110); words("▶", W - 110 + o, 560, 110); }
   buddy(pick, W / 2, 800, 520, { front: true, stride: now * (p.mode === "ready" ? 9 : 3), up: p.mode === "ready" }); words(pick.name, W / 2, 870, 76);
-  if (p.mode === "ready") words("Waiting for your friend", W / 2, 970, 46);
-  else { button("A", 270, 972, 34); words("Let's go", 400, 974, 44); button("Y", 570, 972, 34); words(`Helper: ${p.helper ? "on" : "off"}`, 735, 974, 44); }
+  if (p.mode === "ready") words("Waiting for your friend", W / 2, 960, 46);
+  else { button("A", 270, 954, 34); words("Let's go", 400, 956, 44); button("Y", 570, 954, 34); words(`Helper: ${p.helper ? "on" : "off"}`, 735, 956, 44); }
 }
+function mapScreen(p) {
+  scene(p, true);
+  words("Where shall we go?", W / 2, 90, 76, "#c4452f"); words(MAPS[map].name, W / 2, 210, 88);
+  const o = Math.sin(now * 5) * 8; words("◀", 100 - o, 560, 110); words("▶", W - 100 + o, 560, 110);
+  buddy(BUDDIES[p.buddy], W / 2, 890, 330, { front: true, stride: now * 5, up: true });
+  button("A", 340, 960, 34); words("Let's go", 470, 962, 44); button("B", 610, 960, 34); words("Back", 700, 962, 44);
+}
+// The music's license asks for this credit to be shown.
+function musicLine() { words(`☰  Music: ${Music.choice}`, W / 2, 1024, 30); words("Music by Kevin MacLeod (incompetech.com), licensed CC BY 4.0, compressed", W / 2, 1060, 21); }
 function party(p) {
-  g.drawImage(sky, -120, 0); g.fillStyle = "#eef7fd"; g.fillRect(0, HORIZON, W, H);
-  g.drawImage(pine, -40, 330, 330, 500); g.drawImage(pine, 680, 330, 330, 500);
+  MAPS[map].finish();
   buddy(BUDDIES[p.buddy], W / 2, 850 - Math.abs(Math.sin(clock * 5)) * 90, 480, { front: true, stride: clock * 10, tilt: Math.sin(clock * 5) * .14, up: true });
   words("You did it!", W / 2, 150, 120, "#c4452f"); star(g, W / 2 - 70, 270, 42); words(p.stars, W / 2 + 40, 275, 80);
   if (clock > 1.5) { button("A", 210, 985, 36); words("Again", 325, 987, 48); button("Y", 530, 985, 36); words("New buddy", 700, 987, 48); }
@@ -285,14 +492,17 @@ function party(p) {
 function draw() {
   for (const p of players) {
     g.save(); g.beginPath(); g.rect(p.i * W, 0, W, H); g.clip(); g.translate(p.i * W, 0);
-    if (p.mode !== "run") lobby(p);
+    if (p.mode === "ready" && phase === "map") { mapScreen(p); musicLine(); }
+    else if (p.mode !== "run") { lobby(p); musicLine(); }
     else if (phase === "party") party(p);
     else {
       scene(p); star(g, 70, 66, 34); words(p.stars, 140, 70, 58);
       if (clock < 0) words(Math.ceil(-clock), W / 2, 330, 260, "#c4452f"); else { if (clock < 1) words("Go!", W / 2, 330, 200, "#1f8a43"); notice(p); }
     }
+    if (p.mode === "run" && now - musicSaid < 2) words(`Music: ${Music.choice}`, W / 2, 1020, 46);
     p.bits.forEach(b => { g.globalAlpha = Math.min(1, b.life * 2); oval(g, b.color, b.x, b.y, b.size); }); g.globalAlpha = 1;
-    for (let i = 0; i < 26; i++) oval(g, "#ffffffcc", (noise(i) * W + Math.sin(now + i) * 30 + W) % W, (noise(i + 50) * H + now * (60 + i * 4)) % H, 3 + i % 4);
+    const falling = MAPS[phase === "lobby" || p.mode === "pick" || p.mode === "wait" ? 0 : map].falling;
+    for (let i = 0; i < 26; i++) oval(g, falling[i % falling.length], (noise(i) * W + Math.sin(now + i) * 30 + W) % W, (noise(i + 50) * H + now * (60 + i * 4)) % H, 3 + i % 4);
     g.restore();
   }
   g.fillStyle = "#17324a"; g.fillRect(W - 5, 0, 10, H);
@@ -306,12 +516,12 @@ function tick(ms) {
   for (const pad of pads) {
     if (players.some(p => p.pad === pad.index)) continue;
     const want = pad.buttons[LB]?.pressed ? players[0] : pad.buttons[RB]?.pressed ? players[1] : null;
-    if (want && want.pad === null) { want.pad = pad.index; want.before = []; want.mode = "pick"; chime([523, 659]); }
+    if (want && want.pad === null) { want.pad = pad.index; want.before = []; want.mode = "pick"; Music.start(); chime([523, 659]); }
   }
   step(dt); draw();
 }
 (function loop(ms) { if (ms) tick(ms); requestAnimationFrame(loop); })();
-addEventListener("keydown", e => { if (/^Arrow|^ $|^Enter$/.test(e.key)) e.preventDefault(); });
+addEventListener("keydown", e => { Music.start(); if (/^Arrow|^ $|^Enter$/.test(e.key)) e.preventDefault(); });
 </script>
 </body>
 </html>
