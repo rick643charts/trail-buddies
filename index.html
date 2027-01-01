@@ -77,6 +77,10 @@ const BUDDIES = [
   { name: "Nilla", coat: "#f2dcc2", dark: "#d99a8f", light: "#fffaf2", scarf: "#c43a86", ears: "long", tail: "puff" },
   { name: "Otis", coat: "#8d5d3b", dark: "#5e3a22", light: "#dcb58a", scarf: "#e0a21b", ears: "round", tail: "puff", hat: "#e0a21b" },
   { name: "Pebble", coat: "#34405f", dark: "#222b43", light: "#ffffff", scarf: "#d2453a", ears: "none", tail: "none", hat: "#d2453a", beak: "#f2952b" },
+  { name: "Skipper", person: "captain", grown: .9, skin: "#fbd9c0", hair: "#efcf8e", shade: "#d9b36c", sleeve: "#fbd9c0", leg: "#2b2d38", shoe: "#1d1f28", long: -40 },
+  { name: "Dusty", person: "cowgirl", grown: 1, skin: "#f8d3b8", hair: "#c99a62", shade: "#a87a48", sleeve: "#f4f6fa", leg: "#6a4030", shoe: "#d9b98a", long: -30 },
+  { name: "Mom", person: "mom", grown: 1.12, skin: "#f8d5bf", hair: "#f0dda6", shade: "#d8bd7c", sleeve: "#f8d5bf", leg: "#f8d5bf", shoe: "#d8a58a", long: -44 },
+  { name: "Dad", person: "dad", grown: 1.18, skin: "#efc3a0", hair: "#3f2b22", shade: "#2f1f18", sleeve: "#cfe2f7", leg: "#dccfb4", shoe: "#7a4630" },
 ];
 
 // The course is the same for both players; each map has its own order. kind: log = jump, branch = duck, bell = press X, drift = steer around.
@@ -555,6 +559,7 @@ const MAPS = [
 function buddy(b, x, y, size, { front = false, stride = 0, squash = 1, tilt = 0, up = false } = {}) {
   g.save(); g.translate(x, y); g.rotate(tilt); g.scale(size / 100 * (2 - squash) ** .5, size / 100 * squash);
   const swing = Math.sin(stride), legs = [[-11, Math.max(0, swing) * 13], [11, Math.max(0, -swing) * 13]];
+  if (b.person) { g.scale(b.grown, b.grown); person(b, front, swing, legs, up); return g.restore(); }
   const tail = () => {
     if (b.tail === "ringed") for (let i = 0; i < 6; i++) oval(g, i % 2 ? b.dark : b.coat, 14 + i * 5.5 + swing * i * .5, -24 - i * i * .9, 9.5 - i * .3);
     if (b.tail === "puff") oval(g, b.light, 0, -22, 8);
@@ -577,10 +582,67 @@ function buddy(b, x, y, size, { front = false, stride = 0, squash = 1, tilt = 0,
   }
   limb(g, b.scarf, 9, -15, -49, 15, -49); limb(g, b.scarf, 7, 12, -48, 19 + swing * 3, -33);
   if (b.hat) { g.beginPath(); g.ellipse(0, -80, 24, 20, 0, Math.PI, 0); fill(g, b.hat); limb(g, "#fff", 7, -21, -80, 21, -80); oval(g, "#fff", 0, -101, 6.5); }
+  bubble(b);
+  g.restore();
+}
+function bubble(b) {
   if (MAPS[map].helmet && phase !== "lobby") {  // a glass bubble, tall enough for long ears
     const tall = b.ears === "long" ? 50 : 40; oval(g, "#cfeaff1e", 0, -45 - tall * .85, 37, tall); g.lineWidth = 2; g.strokeStyle = "#e8f6ffcc"; g.stroke(); oval(g, "#ffffff99", -20, -58 - tall * .85, 4, 11, .5);
   }
-  g.restore();
+}
+// People, drawn to the same measurements as the animals.
+function person(b, front, swing, legs, up) {
+  const kind = b.person, coat = { captain: "#f7f9fd", cowgirl: "#7d4a35", mom: "#6f95e2", dad: "#cfe2f7" }[kind], edge = { captain: "#cfd8e6", cowgirl: "#63382a", mom: "#587cc8", dad: "#abc6e4" }[kind];
+  const locks = color => { if (b.long) for (const side of [-1, 1]) { g.beginPath(); g.moveTo(side * 8, -88); g.quadraticCurveTo(side * 31, -86, side * 27, b.long - 6 + swing * side); g.quadraticCurveTo(side * 22, b.long + 4, side * 13, b.long); g.lineTo(side * 12, -70); fill(g, color); } };
+  if (front) locks(b.shade);
+  legs.forEach(([lx, lift]) => { const boot = kind === "cowgirl" ? 12 : 4; limb(g, b.leg, kind === "dad" ? 13 : 9, lx * .85, -20, lx * .85, -6 - lift); limb(g, b.shoe, 9, lx * .85, -boot - lift, lx * .85, -5 - lift); oval(g, b.shoe, lx * .95, -4 - lift, 8, 5); });
+  for (const side of [-1, 1]) { const [hx, hy] = up ? [side * 31, -66 + swing * 5 * side] : [side * 25, -26 + swing * 8 * side]; limb(g, b.sleeve, 8, side * 15, -43, hx, hy); oval(g, b.skin, hx, hy, 5); if (kind === "captain") limb(g, coat, 10, side * 15, -43, side * 15 + (hx - side * 15) * .4, -43 + (hy + 43) * .4); }
+  // clothes
+  if (kind === "mom") {
+    limb(g, b.skin, 9, 0, -52, 0, -46); limb(g, b.skin, 8, -13, -46, 13, -46);
+    shape(g, coat, [[-15, -46], [15, -46], [14, -34], [19, -12], [-19, -12], [-14, -34]]); shape(g, edge, [[15, -46], [14, -34], [19, -12], [12, -12], [9, -34], [10, -46]]);
+    for (const [x, y, k] of [[-9, -39, 3], [5, -34, 3.4], [-6, -25, 3.6], [9, -20, 3.4], [-12, -16, 2.8]]) { for (let i = 0; i < 5; i++) oval(g, "#fff3ee", x + Math.cos(i * 1.257) * k * .7, y + Math.sin(i * 1.257) * k * .7, k * .6); oval(g, "#e9b9a8", x, y, k * .4); }
+    for (const side of [-1, 1]) limb(g, coat, 1.8, side * 11, -46, side * 9, -54);
+  } else if (kind === "cowgirl") {
+    shape(g, "#6a4030", [[-14, -32], [14, -32], [24, -11], [-24, -11]]); for (let i = -5; i < 6; i++) shape(g, "#6a4030", [[i * 4.3 - 2, -12], [i * 4.3 + 2, -12], [i * 4.3, -7]]);
+    shape(g, "#fbfaf7", [[-14, -33], [14, -33], [22, -14], [-22, -14]]); for (const [x, y, k] of [[-10, -27, 3.4], [2, -22, 3.8], [11, -28, 2.8], [-15, -18, 3], [13, -18, 3.4], [-4, -16.5, 2.4]]) oval(g, "#5b3527", x, y, k * 1.2, k * .8, x);
+    shape(g, "#f4f6fa", [[-15, -50], [15, -50], [15, -32], [-15, -32]]);
+    if (front) { for (const side of [-1, 1]) shape(g, coat, [[side * 17, -50], [side * 7, -50], [side * 5, -31], [side * 17, -31]]); star(g, 11, -41, 3.2); } else shape(g, coat, [[-17, -50], [17, -50], [17, -31], [-17, -31]]);
+    for (const x of front ? [-15, -11, -7, 7, 11, 15] : [-15, -10, -5, 0, 5, 10, 15]) shape(g, coat, [[x - 2, -32], [x + 2, -32], [x, -27]]);
+    if (front) { limb(g, "#a8692f", 3, -5, -32, 5, -32); oval(g, "#e9b949", 0, -32, 3.4, 2.8); }
+  } else {
+    const low = kind === "captain" ? -15 : -26, wide = kind === "captain" ? 19 : 17;
+    if (kind === "dad") { shape(g, b.leg, [[-16, -30], [16, -30], [16, -17], [0, -20], [-16, -17]]); limb(g, "#5b3427", 4, -14, -27, 14, -27); if (front) oval(g, "#e6e8ee", 0, -27, 2.6, 2.2); }
+    shape(g, coat, [[-16, -50], [16, -50], [wide, low - 3], [-wide, low - 3]]); shape(g, edge, [[11, -50], [16, -50], [wide, low - 3], [13, low - 3]]);
+    if (kind === "captain") { limb(g, edge, 1.4, -wide + 1, low - 3, wide - 1, low - 3); if (front) { limb(g, edge, 1.2, 0, -46, 0, low - 4); for (let y = -42; y < -18; y += 7) oval(g, "#e0b040", 0, y, 1.6); for (const side of [-1, 1]) { g.strokeStyle = edge; g.lineWidth = 1.3; g.strokeRect(side * 9.5 - 4, -40, 8, 8); oval(g, "#e0b040", side * 9.5, -38, 1.2); } } }
+    else if (front) { shape(g, "#c8562a", [[-3, -47], [3, -47], [4.4, -31], [0, -27], [-4.4, -31]]); shape(g, "#a9431e", [[-3.4, -49], [3.4, -49], [2, -45], [-2, -45]]); }
+  }
+  // head
+  if (front) for (const side of [-1, 1]) oval(g, b.skin, side * 23, -67, 4, 5);
+  oval(g, front ? b.skin : b.hair, 0, -69, 24, 22);
+  if (front) {
+    if (kind === "dad") { g.beginPath(); g.moveTo(-23.5, -72); g.quadraticCurveTo(-26, -40, 0, -40); g.quadraticCurveTo(26, -40, 23.5, -72); g.quadraticCurveTo(17, -64, 9, -65.5); g.quadraticCurveTo(0, -68, -9, -65.5); g.quadraticCurveTo(-17, -64, -23.5, -72); fill(g, b.hair); oval(g, "#fff", 0, -58.5, 7, 3.6); shape(g, b.hair, [[-8, -63], [8, -63], [7, -59.5], [-7, -59.5]]); }
+    else { g.beginPath(); g.arc(0, -62, 6, .35, 2.8); g.lineCap = "round"; g.lineWidth = 1.9; g.strokeStyle = "#a8453f"; g.stroke(); for (const side of [-1, 1]) oval(g, "#f59aa8aa", side * 15.5, -62, 4.2, 2.8); }
+    oval(g, "#00000022", 0, -67, 2.4, 1.6);
+    if (kind !== "dad" && kind !== "captain") for (const side of [-1, 1]) { oval(g, "#24303f", side * 9.5, -72, 3.2, 4.2); oval(g, "#fff", side * 9.5 + 1.2, -73.6, 1.2); limb(g, b.shade, 1.6, side * 6.5, -79, side * 12.5, -79.6); }
+    // hair around the face
+    if (kind === "dad") { g.beginPath(); g.moveTo(-24.5, -70); g.quadraticCurveTo(-27, -96, -8, -98); g.quadraticCurveTo(10, -103, 20, -92); g.quadraticCurveTo(27, -84, 24.5, -70); g.quadraticCurveTo(21, -84, 13, -85); g.quadraticCurveTo(0, -82, -14, -85); g.quadraticCurveTo(-22, -84, -24.5, -70); fill(g, b.hair); for (let i = -2; i < 3; i++) limb(g, "#5e4436", 1.4, i * 6 - 2, -88, i * 6 + 1, -95); }
+    else { for (const side of [-1, 1]) { g.beginPath(); g.moveTo(side * -2, -93); g.quadraticCurveTo(side * 29, -96, side * 27, b.long + swing * side); g.quadraticCurveTo(side * 22, b.long + 3, side * 17, b.long - 2); g.quadraticCurveTo(side * 23, -74, side * -2, -88); fill(g, b.hair); } }
+    if (kind === "dad" || kind === "captain") { limb(g, "#15171f", 2.4, -22, -75, 22, -75); for (const side of [-1, 1]) { oval(g, "#15171f", side * 9.5, -73, 8, 6.2); limb(g, "#ffffff77", 1.6, side * 9.5 - 3, -74, side * 9.5, -76); } }
+  } else {
+    if (kind === "dad") { oval(g, b.hair, 0, -76, 25, 22); limb(g, b.skin, 10, -6, -50, 6, -50); limb(g, "#e4eefb", 5, -10, -47, 10, -47); for (const side of [-1, 1]) oval(g, b.skin, side * 24, -67, 3.4, 5); }
+    else { g.beginPath(); g.moveTo(-24, -76); g.quadraticCurveTo(-29, -56, -24, b.long + swing); g.quadraticCurveTo(-12, b.long + 5, 0, b.long + 2); g.quadraticCurveTo(12, b.long + 5, 24, b.long - swing); g.quadraticCurveTo(29, -56, 24, -76); fill(g, b.hair); oval(g, b.hair, 0, -72, 25, 21); for (const x of [-13, -4, 5, 14]) limb(g, b.shade, 1.3, x * .8, -66, x + swing * .5, b.long - 3); }
+  }
+  // hats and scarf
+  if (kind === "cowgirl") {
+    if (front) { shape(g, "#d8262e", [[-13, -51], [13, -51], [0, -38]]); for (const [x, y] of [[-6, -48], [0, -48], [6, -48], [-2.5, -44], [2.5, -44]]) oval(g, "#fff", x, y, 1); limb(g, "#fff", 1.3, -20, -84, -2, -47); limb(g, "#fff", 1.3, 20, -84, 2, -47); }
+    g.beginPath(); g.moveTo(-18, -88); g.quadraticCurveTo(-19, -112, -9, -112); g.quadraticCurveTo(0, -106, 9, -112); g.quadraticCurveTo(19, -112, 18, -88); fill(g, "#e23038"); limb(g, "#b81f28", 4, -17, -91, 17, -91);
+    g.beginPath(); g.moveTo(-36, -96); g.quadraticCurveTo(-20, -89, 0, -89); g.quadraticCurveTo(20, -89, 36, -96); g.quadraticCurveTo(26, -77, 0, -77); g.quadraticCurveTo(-26, -77, -36, -96); g.closePath(); g.lineJoin = "round"; fill(g, "#e23038"); g.setLineDash([3, 2.4]); g.lineWidth = 1.4; g.strokeStyle = "#fff"; g.lineCap = "butt"; g.stroke(); g.setLineDash([]);
+  } else if (kind === "captain") {
+    g.beginPath(); g.moveTo(-22, -88); g.quadraticCurveTo(-35, -106, 0, -108); g.quadraticCurveTo(35, -106, 22, -88); fill(g, "#fbfcff"); g.lineWidth = 1.2; g.strokeStyle = edge; g.stroke(); shape(g, "#1d2030", [[-23, -93], [23, -93], [23, -85], [-23, -85]]);
+    if (front) { limb(g, "#e0b040", 1.8, -21, -87, 21, -87); g.beginPath(); g.ellipse(0, -85, 23, 7, 0, 0, Math.PI); fill(g, "#1d2030"); oval(g, "#1d2030", 0, -96, 7, 6); star(g, 0, -96, 4.4, "#ffd447", "#e0b040"); }
+  }
+  bubble(b);
 }
 function runner(p) {
   const t = p.air > 0 ? 1 - p.air / p.airFor : 0, y = 4 * t * (1 - t) * 1.35, [x, ground, s] = at(p.x, 0, 0);

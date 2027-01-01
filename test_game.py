@@ -124,3 +124,9 @@ def test_every_map_has_the_same_obstacles_in_another_order(page):
     orders = page.evaluate("MAPS.map(m => m.order)")
     assert len(orders) == 5 and len({tuple(o) for o in orders}) == 5
     assert all(sorted(o) == sorted(orders[0]) for o in orders)
+
+
+@pytest.mark.parametrize("chosen", range(8))
+def test_every_buddy_draws_in_every_pose(page, chosen):
+    page.evaluate(f"players.forEach(p => p.buddy = {chosen}); wait(.1); start(); press(0, 0); wait(.2); press(1, 1); wait(.2); phase = 'party'; wait(.2)")
+    assert page.evaluate("players.map(p => p.buddy)") == [chosen, chosen]
